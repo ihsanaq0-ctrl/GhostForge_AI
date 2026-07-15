@@ -1,0 +1,200 @@
+'use client';
+
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { api } from '@/lib/api';
+
+type Message = {
+  role: 'user' | 'assistant';
+  content: string;
+};
+
+export default function ChatPage() {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState('');
+  const [connecting, setConnecting] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const convIdRef = useRef<string>(crypto.randomUUID());
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const reconnectRef = useRef(0);
+
+  // Auto-scroll to bottom
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const connect = useCallback(() => {
+    const token = api.getToken();
+    if (!token) {
+      setError('Not authenticated. Please log in first.');
+      setConnecting(false);
+      return;
+    }
+
+    setConnecting(true);
+    setError(null);
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000';
+    const wsBase = baseUrl.replace(/^https?:\/\//, protocol === 'wss:' ? 'wss://' : 'ws://');
+    const url = `${wsBase}/api/v1/chat/ws?token=${encodeURIComponent(token)}`;
+
+    const ws = new WebSocket(url);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      setConnecting(false);
+      reconnectRef.current = 0;
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+
+        if (data.type === 'response') {
+          setMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: data.content },
+          ]);
+        } else if (data.type === 'error') {
+          setError(data.content);
+        }
+        // 'status' type is silently ignored (no typing indicator for now)
+      } catch {
+        // ignore
+      }
+    };
+
+    ws.onerror = () => {
+      setError('WebSocket connection error. Trying REST fallback...');
+      setConnecting(false);
+    };
+
+    ws.onclose = (event) => {
+      wsRef.current = null;
+      if (event.code !== 4001 && reconnectRef.current < 5) {
+        reconnectRef.current += 1;
+        const delay = Math.min(1000 * 2 ** reconnectRef.current, 30000);
+        setTimeout(connect, delay);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    connect();
+    return () => {
+      wsRef.current?.close();
+    };
+  }, [connect]);
+
+  const sendMessage = async () => {
+    const text = input.trim();
+    if (!text || connecting) return;
+
+    setInput('');
+    setMessages((prev) => [...prev, { role: 'user', content: text }]);
+
+    // Try WebSocket first
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          message: text,
+          conversation_id: convIdRef.current,
+        }),
+      );
+      return;
+    }
+
+    // Fallback to REST
+    try {
+      const data = await api.post('/api/v1/chat/message', {
+        message: text,
+        conversation_id: convIdRef.current,
+      });
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: data.response || 'Done.' },
+      ]);
+    } catch (err: any) {
+      setError(err.message || 'Failed to send message');
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  };
+
+  return (
+    <div className="mx-auto flex h-[calc(100vh-10rem)] max-w-4xl flex-col">
+      {/* Header */}
+      <div className="border-b border-gray-200 px-4 py-3">
+        <h1 className="text-lg font-semibold text-gray-900">GhostForge AI Assistant</h1>
+        <p className="text-sm text-gray-500">
+          Ask me to investigate, scan, deploy, or report on security operations
+        </p>
+      </div>
+
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto px-4 py-4">
+        {messages.length === 0 && !error && (
+          <div className="mt-16 text-center">
+            <p className="text-4xl">👻</p>
+            <p className="mt-2 text-lg font-medium text-gray-900">How can I help you today?</p>
+            <p className="mt-1 text-sm text-gray-500">
+              Try: "investigate IP 8.8.8.8" or "show platform status"
+            </p>
+          </div>
+        )}
+
+        {error && (
+          <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {error}
+            <button onClick={connect} className="ml-2 underline hover:no-underline">
+              Retry
+            </button>
+          </div>
+        )}
+
+        {messages.map((msg, i) => (
+          <div key={i} className={`mb-4 flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div
+              className={`max-w-[75%] rounded-2xl px-4 py-2.5 ${
+                msg.role === 'user'
+                  ? 'bg-ghostforge-500 text-white'
+                  : 'bg-gray-100 text-gray-900'
+              }`}
+            >
+              <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</p>
+            </div>
+          </div>
+        ))}
+        <div ref={bottomRef} />
+      </div>
+
+      {/* Input */}
+      <div className="border-t border-gray-200 px-4 py-3">
+        <div className="flex gap-2">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={connecting ? 'Connecting...' : 'Type your message...'}
+            disabled={connecting}
+            rows={1}
+            className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-gray-300 px-4 py-2 text-sm focus:border-ghostforge-500 focus:outline-none focus:ring-2 focus:ring-ghostforge-200 disabled:opacity-50"
+          />
+          <button
+            onClick={sendMessage}
+            disabled={connecting || !input.trim()}
+            className="rounded-xl bg-ghostforge-500 px-5 py-2 text-sm font-medium text-white hover:bg-ghostforge-600 disabled:opacity-50"
+          >
+            Send
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,245 @@
+version: 1
+health_checks:
+  
+  api_service:
+    enabled: true
+    type: http
+    endpoint: /health
+    interval_seconds: 30
+    timeout_seconds: 5
+    retries: 3
+    retry_delay_seconds: 2
+    expected_status_codes: [200, 201]
+    expected_response_time_ms: 1000
+    thresholds:
+      failure_count_before_alert: 3
+      consecutive_failures_before_restart: 5
+      cpu_usage_percent: 80
+      memory_usage_percent: 85
+    dependencies:
+      - database
+      - redis
+      - qdrant
+
+  database:
+    enabled: true
+    type: database
+    connection_timeout_seconds: 10
+    query_timeout_seconds: 5
+    health_query: "SELECT 1"
+    interval_seconds: 60
+    retries: 2
+    retry_delay_seconds: 5
+    thresholds:
+      failure_count_before_alert: 2
+      connection_pool_threshold_percent: 90
+      slow_query_threshold_ms: 5000
+      replication_lag_seconds: 10
+    monitors:
+      - connection_count
+      - active_queries
+      - replication_status
+      - disk_usage_percent: 85
+
+  redis:
+    enabled: true
+    type: redis
+    endpoint: /
+    interval_seconds: 30
+    timeout_seconds: 5
+    retries: 2
+    retry_delay_seconds: 2
+    expected_response_time_ms: 100
+    thresholds:
+      failure_count_before_alert: 3
+      memory_usage_percent: 80
+      eviction_rate_threshold: 1000
+      replication_lag_seconds: 5
+    monitors:
+      - memory_usage
+      - connected_clients
+      - ops_per_sec
+      - keyspace_misses
+
+  qdrant:
+    enabled: true
+    type: http
+    endpoint: /health
+    interval_seconds: 45
+    timeout_seconds: 10
+    retries: 2
+    retry_delay_seconds: 5
+    expected_status_codes: [200]
+    thresholds:
+      failure_count_before_alert: 2
+      collection_replication_factor_check: true
+      disk_usage_percent: 85
+      vector_count_anomaly_threshold: 10000
+    monitors:
+      - collection_status
+      - replication_status
+      - disk_usage
+
+  tool_engine:
+    enabled: true
+    type: http
+    endpoint: /health/ready
+    interval_seconds: 30
+    timeout_seconds: 8
+    retries: 2
+    retry_delay_seconds: 3
+    thresholds:
+      failure_count_before_alert: 3
+      max_queue_depth: 1000
+      max_execution_time_seconds: 600
+      resource_exhaustion_threshold: 90
+    monitors:
+      - queue_depth
+      - active_executions
+      - failed_executions_rate
+      - resource_utilization
+
+  model_service:
+    enabled: true
+    type: http
+    endpoint: /health
+    interval_seconds: 60
+    timeout_seconds: 15
+    retries: 2
+    retry_delay_seconds: 5
+    thresholds:
+      failure_count_before_alert: 2
+      api_response_time_ms: 10000
+      rate_limit_threshold: 90
+    monitors:
+      - api_availability
+      - model_availability
+      - request_latency
+      - error_rate
+
+  wazuh_integration:
+    enabled: true
+    type: http
+    endpoint: /api/ping
+    interval_seconds: 300
+    timeout_seconds: 10
+    retries: 1
+    retry_delay_seconds: 10
+    thresholds:
+      failure_count_before_alert: 1
+      connection_timeout_threshold: 5
+    monitors:
+      - api_connectivity
+      - authentication_status
+
+  velociraptor_integration:
+    enabled: true
+    type: http
+    endpoint: /api/ping
+    interval_seconds: 300
+    timeout_seconds: 10
+    retries: 1
+    retry_delay_seconds: 10
+    thresholds:
+      failure_count_before_alert: 1
+      connection_timeout_threshold: 5
+    monitors:
+      - api_connectivity
+      - authentication_status
+
+  metrics_service:
+    enabled: true
+    type: http
+    endpoint: /-/healthy
+    interval_seconds: 30
+    timeout_seconds: 5
+    retries: 2
+    retry_delay_seconds: 2
+    thresholds:
+      failure_count_before_alert: 3
+      scrape_duration_ms: 5000
+    monitors:
+      - scrape_duration
+      - metric_freshness
+
+  logging_service:
+    enabled: true
+    type: http
+    endpoint: /_healthy
+    interval_seconds: 60
+    timeout_seconds: 5
+    retries: 1
+    retry_delay_seconds: 5
+    thresholds:
+      failure_count_before_alert: 2
+      disk_usage_percent: 80
+      queue_depth: 10000
+    monitors:
+      - disk_space
+      - index_status
+      - ingestion_rate
+
+global_settings:
+  enabled: true
+  alert_channel: syslog
+  alert_email: ops-team@ghostforge.ai
+  log_health_checks: true
+  health_check_log_path: /var/log/ghostforge/health-checks.log
+  
+  auto_recovery_enabled: true
+  recovery_strategies:
+    api_service:
+      - action: restart_service
+        wait_seconds: 30
+      - action: notify_ops
+    database:
+      - action: failover_to_replica
+        wait_seconds: 60
+      - action: notify_ops
+    redis:
+      - action: restart_service
+        wait_seconds: 20
+      - action: notify_ops
+  
+  alerting:
+    enabled: true
+    critical_threshold_percentage: 50
+    warning_threshold_percentage: 25
+    sms_alerts: true
+    pagerduty_enabled: true
+    slack_enabled: true
+    slack_channel: "#ghostforge-alerts"
+  
+  prometheus_enabled: true
+  export_interval_seconds: 60
+  export_format: prometheus
+
+environment_overrides:
+  development:
+    global_settings:
+      auto_recovery_enabled: false
+      alert_channel: console
+  
+  staging:
+    health_checks:
+      api_service:
+        interval_seconds: 60
+        timeout_seconds: 10
+  
+  production:
+    global_settings:
+      auto_recovery_enabled: true
+      alert_channel: [syslog, email, pagerduty]
+    health_checks:
+      api_service:
+        interval_seconds: 15
+        timeout_seconds: 3
+        retries: 5
+      database:
+        interval_seconds: 30
+        timeout_seconds: 5
+        retries: 3
+      redis:
+        interval_seconds: 15
+        timeout_seconds: 3
+        retries: 3

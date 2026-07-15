@@ -1,0 +1,128 @@
+# Production override for docker-compose.yml
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# This file overrides development settings for production deployments:
+# - Removes volume mounts for source code (uses pre-built images)
+# - Removes port bindings (use reverse proxy/load balancer)
+# - Updates commands to production modes
+# - Enables resource limits
+# - Configures production-grade logging
+
+services:
+  postgres:
+    restart: always
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    # Production logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    restart: always
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  qdrant:
+    image: qdrant/qdrant:v1.7.3
+    restart: always
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    # Use pre-built image instead of building
+    image: ${DOCKER_REGISTRY:-ghostforge}/backend:${VERSION:-latest}
+    restart: always
+    # Remove volume mounts for source code
+    volumes: []
+    # Remove port binding (use reverse proxy)
+    ports: []
+    # Production command (no reload)
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    # Backend selection — PostgreSQL persistence in production
+    environment:
+      MEMORY_BACKEND: postgresql
+      EXPERIENCE_STORE_BACKEND: postgresql
+      QDRANT_ENABLED: "true"
+    # Increase replica count for load balancing
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  frontend:
+    # Use pre-built image instead of building
+    image: ${DOCKER_REGISTRY:-ghostforge}/frontend:${VERSION:-latest}
+    restart: always
+    # Remove volume mounts for source code
+    volumes: []
+    # Remove port binding (use reverse proxy)
+    ports: []
+    # Production command — uses next start from node_modules via Dockerfile CMD
+    environment:
+      NODE_ENV: production
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

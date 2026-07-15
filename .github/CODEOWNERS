@@ -1,0 +1,90 @@
+# GhostForge AI CODEOWNERS
+# Define ownership and review requirements for different areas of the codebase
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Root and project config
+*.md @ghostforge-ai/engineering-lead @ghostforge-ai/documentation
+CHANGELOG.md @ghostforge-ai/release-manager
+LICENSE @ghostforge-ai/legal
+.github/ @ghostforge-ai/devops
+.gitignore @ghostforge-ai/engineering-lead
+
+# Backend - Core API
+backend/app/api/ @ghostforge-ai/backend-team @ghostforge-ai/security-team
+backend/app/core/ @ghostforge-ai/backend-lead @ghostforge-ai/security-team
+backend/app/security/ @ghostforge-ai/security-team
+backend/app/db/ @ghostforge-ai/database-team
+backend/app/models/ @ghostforge-ai/backend-lead
+
+# Backend - Services and business logic
+backend/app/services/ @ghostforge-ai/backend-team
+backend/app/services/approval_service.py @ghostforge-ai/security-team
+backend/app/services/audit_service.py @ghostforge-ai/security-team
+backend/app/services/workflow_service.py @ghostforge-ai/backend-lead
+
+# Backend - Integrations
+backend/app/integrations/ @ghostforge-ai/integrations-team
+backend/app/integrations/wazuh/ @ghostforge-ai/integrations-team @ghostforge-ai/siem-specialist
+backend/app/integrations/velociraptor/ @ghostforge-ai/integrations-team @ghostforge-ai/dfir-specialist
+backend/app/integrations/misp/ @ghostforge-ai/integrations-team @ghostforge-ai/threat-intel-specialist
+
+# Backend - Workers and async
+backend/app/workers/ @ghostforge-ai/backend-team @ghostforge-ai/infrastructure-team
+
+# Backend - Tests
+backend/tests/security/ @ghostforge-ai/security-team
+backend/tests/integration/ @ghostforge-ai/backend-lead
+backend/tests/ @ghostforge-ai/backend-team
+
+# Agents
+agents/ @ghostforge-ai/ai-team @ghostforge-ai/security-team
+agents/safety/ @ghostforge-ai/security-team
+agents/orchestrator/ @ghostforge-ai/ai-lead
+
+# Memory systems
+memory/ @ghostforge-ai/ai-team @ghostforge-ai/backend-lead
+memory/embeddings/ @ghostforge-ai/ai-team
+
+# Frontend
+frontend/ @ghostforge-ai/frontend-team
+frontend/app/layout.tsx @ghostforge-ai/frontend-lead
+frontend/app/\(dashboard\)/ @ghostforge-ai/frontend-team
+frontend/components/ @ghostforge-ai/frontend-team
+frontend/lib/auth/ @ghostforge-ai/security-team
+
+# Frontend - Tests
+frontend/tests/ @ghostforge-ai/frontend-team
+
+# Infrastructure
+infra/ @ghostforge-ai/devops
+infra/docker/ @ghostforge-ai/devops
+infra/kubernetes/ @ghostforge-ai/devops @ghostforge-ai/sre-team
+infra/monitoring/ @ghostforge-ai/observability-team
+
+# Security
+security/ @ghostforge-ai/security-team
+security/policies/ @ghostforge-ai/security-lead
+security/sandbox/ @ghostforge-ai/infrastructure-team
+
+# Documentation
+docs/ @ghostforge-ai/documentation
+docs/security* @ghostforge-ai/security-team
+docs/architecture* @ghostforge-ai/engineering-lead
+docs/api* @ghostforge-ai/backend-lead
+
+# Scripts
+scripts/ @ghostforge-ai/devops
+scripts/deploy.sh @ghostforge-ai/devops
+scripts/verify* @ghostforge-ai/engineering-lead
+
+# CI/CD
+.github/workflows/ @ghostforge-ai/devops @ghostforge-ai/engineering-lead
+
+# Dependencies and version files
+requirements*.txt @ghostforge-ai/backend-lead @ghostforge-ai/security-team
+package*.json @ghostforge-ai/frontend-lead @ghostforge-ai/security-team
+pyproject.toml @ghostforge-ai/backend-lead
+Dockerfile @ghostforge-ai/devops
+
+# Default for unmatched files
+* @ghostforge-ai/engineering-lead

@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ghostforge-config
+  namespace: ghostforge
+  labels:
+    app.kubernetes.io/name: ghostforge
+    app.kubernetes.io/part-of: ghostforge
+data:
+  # Application
+  APP_NAME: "GhostForge AI"
+  APP_ENV: "production"
+  LOG_LEVEL: "info"
+
+  # Database — password injected via Secret, URL assembled in pod spec
+  DATABASE_URL: "postgresql+asyncpg://ghostforge@ghostforge-postgres:5432/ghostforge"
+  DB_POOL_SIZE: "20"
+  DB_MAX_OVERFLOW: "10"
+  DB_POOL_RECYCLE: "3600"
+
+  # Cache
+  REDIS_URL: "redis://ghostforge-redis:6379/0"
+  REDIS_TIMEOUT: "5"
+
+  # Vector Database
+  QDRANT_URL: "http://ghostforge-qdrant:6333"
+  QDRANT_TIMEOUT: "5"
+
+  # Backend selection — PostgreSQL persistence
+  MEMORY_BACKEND: "postgresql"
+  EXPERIENCE_STORE_BACKEND: "postgresql"
+  QDRANT_ENABLED: "true"
+
+  # CORS
+  CORS_ORIGINS: '["https://ghostforge.ai","https://app.ghostforge.ai"]'
+  ALLOWED_HOSTS: '["localhost","127.0.0.1","backend","ghostforge.ai","app.ghostforge.ai","api.ghostforge.ai"]'
+
+  # Python
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"

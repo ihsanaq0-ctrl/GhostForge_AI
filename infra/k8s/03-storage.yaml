@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-data
+  namespace: ghostforge
+  labels:
+    app.kubernetes.io/name: ghostforge-postgres
+    app.kubernetes.io/part-of: ghostforge
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-data
+  namespace: ghostforge
+  labels:
+    app.kubernetes.io/name: ghostforge-redis
+    app.kubernetes.io/part-of: ghostforge
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qdrant-data
+  namespace: ghostforge
+  labels:
+    app.kubernetes.io/name: ghostforge-qdrant
+    app.kubernetes.io/part-of: ghostforge
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: standard

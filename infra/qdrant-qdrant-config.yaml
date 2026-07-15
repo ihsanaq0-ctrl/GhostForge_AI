@@ -1,0 +1,86 @@
+# Qdrant Configuration for GhostForge AI Vector Storage
+
+# API server settings
+api_key: "qdrant-api-key-change-me"
+
+# Server configuration
+http:
+  host: 0.0.0.0
+  port: 6333
+  max_content_length_bytes: 268435456  # 256MB
+
+grpc:
+  host: 0.0.0.0
+  port: 6334
+
+# Storage configuration
+storage:
+  storage_path: "./storage"
+  snapshots_path: "./snapshots"
+  temp_path: "./temp"
+  
+  # Snapshots configuration
+  snapshots:
+    snapshots_path: "./snapshots"
+    
+  # Write-Ahead Log configuration
+  wal:
+    wal_capacity_mb: 200
+    wal_segments_ahead: 0
+
+# Replication configuration (if needed)
+# cluster:
+#   enabled: true
+#   consensus:
+#     tick_period_ms: 100
+#   replication:
+#     replication_factor: 3
+#   peer_id: 1
+
+# Database configuration
+database:
+  # Vector size constraints
+  hnsw_ef: 400
+  hnsw_m: 16
+  hnsw_ef_construct: 200
+  
+  # Indexing configuration
+  default_segment_number: 100
+  default_search_params:
+    hnsw:
+      ef: 128
+
+# TLS Configuration (optional)
+# tls:
+#   enabled: true
+#   cert_path: "/etc/qdrant/certs/server.crt"
+#   key_path: "/etc/qdrant/certs/server.key"
+#   ca_cert_path: "/etc/qdrant/certs/ca.crt"
+
+# Authentication settings
+auth:
+  api_key: "qdrant-api-key-change-me"
+  # read_only_api_key: "qdrant-read-only-key"
+
+# Cors settings
+cors:
+  allowed_origins:
+    - http://localhost:3000
+    - http://localhost:8080
+
+# Logging configuration
+log_level: info
+
+# Performance tuning
+performance:
+  # Number of parallel indexing threads
+  indexing_threads: 4
+  
+  # Search timeout in seconds
+  search_timeout: 5
+  
+  # Max query time in seconds
+  max_query_time_seconds: 30
+
+# Telemetry (disable for privacy)
+telemetry_disabled: false

@@ -1,0 +1,316 @@
+name: Infrastructure Validation
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'docker-compose*.yml'
+      - '.env.example'
+      - '.env.docker'
+      - 'infra/**'
+      - '.github/workflows/infrastructure-validation.yml'
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'docker-compose*.yml'
+      - '.env.example'
+      - '.env.docker'
+      - 'infra/**'
+  schedule:
+    # Daily validation at 3 AM UTC
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-docker-compose:
+    name: Validate Docker Compose
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        compose-file:
+          - docker-compose.yml
+          - docker-compose.prod.yml
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate syntax - ${{ matrix.compose-file }}
+        run: |
+          if [ -f "${{ matrix.compose-file }}" ]; then
+            echo "Validating ${{ matrix.compose-file }}..."
+            docker compose -f ${{ matrix.compose-file }} config > /dev/null
+            echo "✅ ${{ matrix.compose-file }} is valid"
+          else
+            echo "⚠️ File not found: ${{ matrix.compose-file }}"
+          fi
+
+      - name: Check services - ${{ matrix.compose-file }}
+        run: |
+          if [ -f "${{ matrix.compose-file }}" ]; then
+            echo "Services defined in ${{ matrix.compose-file }}:"
+            docker compose -f ${{ matrix.compose-file }} config --services
+          fi
+
+      - name: Lint Docker Compose - ${{ matrix.compose-file }}
+        run: |
+          if [ -f "${{ matrix.compose-file }}" ]; then
+            echo "Checking for common issues..."
+            docker compose -f ${{ matrix.compose-file }} config | grep -E "image:|container_name:|ports:|volumes:" | head -20 || true
+          fi
+
+  validate-environment:
+    name: Validate Environment Files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check .env.example exists
+        run: |
+          if [ ! -f ".env.example" ]; then
+            echo "❌ .env.example not found"
+            exit 1
+          fi
+          echo "✅ .env.example exists"
+
+      - name: Check .env.docker exists
+        run: |
+          if [ ! -f ".env.docker" ]; then
+            echo "⚠️ .env.docker not found"
+          else
+            echo "✅ .env.docker exists"
+          fi
+
+      - name: Validate env file format
+        run: |
+          echo "Validating .env.example format..."
+          
+          while IFS='=' read -r key value; do
+            # Skip comments and empty lines
+            [[ "$key" =~ ^#.*$ ]] && continue
+            [[ -z "$key" ]] && continue
+            
+            # Check key format
+            if [[ ! "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+              echo "⚠️ Invalid key format: $key"
+            fi
+          done < .env.example
+          
+          echo "✅ Environment file format validated"
+
+      - name: Check required variables
+        run: |
+          REQUIRED_VARS=(
+            "PYTHONUNBUFFERED"
+            "LOG_LEVEL"
+            "ENVIRONMENT"
+          )
+          
+          for var in "${REQUIRED_VARS[@]}"; do
+            if ! grep -q "^${var}=" .env.example; then
+              echo "⚠️ Variable not found in .env.example: $var"
+            else
+              echo "✅ Found: $var"
+            fi
+          done
+
+  validate-dockerfiles:
+    name: Validate Dockerfiles
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dockerfile:
+          - ./backend/Dockerfile
+          - ./frontend/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Dockerfile exists - ${{ matrix.dockerfile }}
+        run: |
+          if [ ! -f "${{ matrix.dockerfile }}" ]; then
+            echo "❌ Dockerfile not found: ${{ matrix.dockerfile }}"
+            exit 1
+          fi
+          echo "✅ Found: ${{ matrix.dockerfile }}"
+
+      - name: Lint Dockerfile - ${{ matrix.dockerfile }}
+        uses: hadolint/hadolint-action@v3
+        with:
+          dockerfile: ${{ matrix.dockerfile }}
+          ignore: DL3008,DL3009
+
+      - name: Check best practices
+        run: |
+          echo "Checking Dockerfile best practices for ${{ matrix.dockerfile }}..."
+          
+          # Check for FROM statement
+          if grep -q "^FROM" ${{ matrix.dockerfile }}; then
+            echo "✅ Has base image"
+          else
+            echo "❌ Missing FROM statement"
+            exit 1
+          fi
+          
+          # Check for EXPOSE
+          if grep -q "^EXPOSE" ${{ matrix.dockerfile }}; then
+            echo "✅ Has EXPOSE"
+          else
+            echo "⚠️ No EXPOSE statement"
+          fi
+          
+          # Check for CMD or ENTRYPOINT
+          if grep -qE "^(CMD|ENTRYPOINT)" ${{ matrix.dockerfile }}; then
+            echo "✅ Has CMD or ENTRYPOINT"
+          else
+            echo "❌ Missing CMD or ENTRYPOINT"
+          fi
+
+  health-check-validation:
+    name: Health Check Endpoints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify health check scripts
+        run: |
+          echo "Checking health check configurations..."
+          
+          # Check backend health endpoint
+          if grep -r "health" backend/ --include="*.py" | grep -q "@"; then
+            echo "✅ Backend has health endpoint"
+          else
+            echo "⚠️ Backend health endpoint not clearly defined"
+          fi
+          
+          # Check frontend health
+          if grep -r "health" frontend/ --include="*.ts" --include="*.tsx" --include="*.js" | grep -q "endpoint\|route"; then
+            echo "✅ Frontend has health check"
+          else
+            echo "⚠️ Frontend health check not clearly defined"
+          fi
+
+      - name: Check Docker health check configs
+        run: |
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              echo "Checking health checks in $compose_file..."
+              
+              if grep -q "healthcheck:" "$compose_file"; then
+                echo "✅ $compose_file has healthcheck configured"
+                grep -A 3 "healthcheck:" "$compose_file" | head -10
+              else
+                echo "⚠️ $compose_file missing healthcheck configuration"
+              fi
+            fi
+          done
+
+  network-validation:
+    name: Network Configuration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose networks
+        run: |
+          echo "Validating network configurations..."
+          
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              echo "Checking networks in $compose_file..."
+              docker compose -f "$compose_file" config | grep -A 5 "networks:" || echo "Using default network"
+            fi
+          done
+
+      - name: Check port mappings
+        run: |
+          echo "Checking port configurations..."
+          
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              echo "Ports in $compose_file:"
+              docker compose -f "$compose_file" config | grep -E "ports:|\"[0-9]+:" || echo "No explicit ports"
+            fi
+          done
+
+  volumes-validation:
+    name: Volumes & Storage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate volume configurations
+        run: |
+          echo "Validating volume configurations..."
+          
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              echo "Volumes in $compose_file:"
+              docker compose -f "$compose_file" config | grep -A 10 "volumes:" || echo "No volumes configured"
+            fi
+          done
+
+      - name: Check volume mount paths
+        run: |
+          echo "Checking volume mount paths..."
+          
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              # Extract volume paths from compose file
+              docker compose -f "$compose_file" config | grep -oE '\./[^:]+' | sort | uniq | while read path; do
+                if [ -d "$path" ] || [ -f "$path" ]; then
+                  echo "✅ Path exists: $path"
+                else
+                  echo "⚠️ Path may not exist: $path"
+                fi
+              done
+            fi
+          done
+
+  report:
+    name: Validation Report
+    runs-on: ubuntu-latest
+    needs: [validate-docker-compose, validate-environment, validate-dockerfiles, health-check-validation, network-validation, volumes-validation]
+    if: always()
+    steps:
+      - name: Generate report
+        run: |
+          echo "# Infrastructure Validation Report"
+          echo ""
+          echo "**Timestamp:** $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          echo "**Repository:** ${{ github.repository }}"
+          echo "**Ref:** ${{ github.ref }}"
+          echo ""
+          echo "## Validation Results"
+          echo ""
+          echo "| Check | Status |"
+          echo "|-------|--------|"
+          echo "| Docker Compose | ${{ needs.validate-docker-compose.result }} |"
+          echo "| Environment Files | ${{ needs.validate-environment.result }} |"
+          echo "| Dockerfiles | ${{ needs.validate-dockerfiles.result }} |"
+          echo "| Health Checks | ${{ needs.health-check-validation.result }} |"
+          echo "| Network Config | ${{ needs.network-validation.result }} |"
+          echo "| Volumes | ${{ needs.volumes-validation.result }} |"
+          echo ""
+          
+          if [[ "${{ needs.validate-docker-compose.result }}" == "failure" || "${{ needs.validate-environment.result }}" == "failure" || "${{ needs.validate-dockerfiles.result }}" == "failure" ]]; then
+            echo "❌ Infrastructure validation **FAILED**"
+            exit 1
+          else
+            echo "✅ Infrastructure validation **PASSED**"
+          fi
+
+      - name: Slack notification
+        if: always()
+        uses: 8398a7/action-slack@v3
+        with:
+          status: ${{ job.status }}
+          webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+          fields: repo,message,commit,author,action,eventName,ref,workflow
+          text: 'Infrastructure Validation ${{ job.status }}: ${{ github.repository }}'
+        continue-on-error: true
