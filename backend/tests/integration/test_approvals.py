@@ -513,3 +513,146 @@ class TestApprovalService(SharedFixtures):
         assert error is not None
         assert "Access denied" in error
         assert "Viewer" in error
+
+    async def test_superuser_bypasses_role_check(self, db: AsyncSession):
+        """Test that a superuser with no org context can vote regardless of required_roles.
+
+        The high_risk_action requires [SOC Lead, Analyst, Analyst] but the
+        superuser has no org/role at all. The vote should succeed because
+        is_superuser=True bypasses the role check.
+        """
+        from app.repositories import UserRepository
+        user = await UserRepository(db).create({
+            "email": "super@test.com",
+            "username": "superuser",
+            "full_name": "Super User",
+            "password_hash": "hash",
+            "is_active": True,
+            "is_superuser": True,
+        })
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        # Request requires [SOC Lead, Analyst, Analyst]
+        req, _ = await service.request_approval(
+            "Superuser Test", "Desc", "high_risk_action", 999
+        )
+        assert req is not None
+
+        # Superuser — no org_id, is_superuser=True — vote should be accepted
+        result, error = await service.approve_request(
+            req.id, voter_id=user.id, reason="Superuser action",
+            is_superuser=True,
+        )
+        assert error is None, f"Superuser vote should be accepted, got error: {error}"
+        assert result is not None
+        assert result.approved_votes == 1
+
+    async def test_superuser_still_blocked_by_self_approval(self, db: AsyncSession):
+        """Superuser bypass skips ROLE check only — self-approval is still enforced."""
+        from app.repositories import UserRepository
+        user = await UserRepository(db).create({
+            "email": "super2@test.com",
+            "username": "super2",
+            "full_name": "Super Two",
+            "password_hash": "hash",
+            "is_active": True,
+            "is_superuser": True,
+        })
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        # Request created BY the superuser themselves
+        req, _ = await service.request_approval(
+            "Super Self-Approve", "Desc", "high_risk_action", user.id
+        )
+        assert req is not None
+
+        # Superuser votes on their own request — self-approval should block
+        result, error = await service.approve_request(
+            req.id, voter_id=user.id, reason="My own request",
+            is_superuser=True,
+        )
+        assert result is None
+        assert error is not None
+        assert "self" in error.lower() or "own" in error.lower()
+
+    async def test_superuser_still_blocked_by_double_vote(self, db: AsyncSession):
+        """Superuser bypass skips ROLE check only — double-vote is still enforced."""
+        from app.repositories import UserRepository
+        user = await UserRepository(db).create({
+            "email": "super3@test.com",
+            "username": "super3",
+            "full_name": "Super Three",
+            "password_hash": "hash",
+            "is_active": True,
+            "is_superuser": True,
+        })
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        req, _ = await service.request_approval(
+            "Super Double-Vote", "Desc", "high_risk_action", 999
+        )
+        assert req is not None
+
+        # First vote — should work
+        result, error = await service.approve_request(
+            req.id, voter_id=user.id, reason="First vote",
+            is_superuser=True,
+        )
+        assert result is not None
+        assert error is None
+
+        # Second vote — should be blocked by duplicate check
+        result, error = await service.approve_request(
+            req.id, voter_id=user.id, reason="Second vote",
+            is_superuser=True,
+        )
+        assert result is None
+        assert error is not None
+        assert "already" in (error or "").lower()
+
+    async def test_vote_rejected_org_present_no_role(self, db: AsyncSession):
+        """Test that a user with org_id but no OrganizationMember row gets rejected.
+
+        This verifies the fail-closed behavior when the user has an org context
+        in their token but the DB has no membership record for them — they should
+        get the same error as someone without any org_id at all.
+        """
+        from app.repositories import UserRepository
+        user = await UserRepository(db).create({
+            "email": "orphan@test.com",
+            "username": "orphan",
+            "full_name": "Orphan User",
+            "password_hash": "hash",
+            "is_active": True,
+        })
+
+        # Create an org but DON'T add the user as a member
+        from app.repositories import OrganizationRepository
+        org = await OrganizationRepository(db).create({
+            "name": "Orphan Org",
+            "slug": "orphan-org",
+            "max_users": 100,
+        })
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        req, _ = await service.request_approval(
+            "Orphan Vote", "Desc", "high_risk_action", 999
+        )
+        assert req is not None
+
+        # User has org_id but no OrganizationMember → role lookup returns None → rejected
+        result, error = await service.approve_request(
+            req.id, voter_id=user.id, reason="I exist but have no role",
+            org_id=org.id,
+        )
+        assert result is None
+        assert error is not None
+        assert "organization membership" in error.lower()

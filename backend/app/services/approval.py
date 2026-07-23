@@ -247,7 +247,7 @@ class ApprovalService:
         if voter_id == request.requested_by:
             return None, "You cannot approve or deny your own request"
 
-        # Resolve voter's role — superusers bypass role restrictions
+        # Resolve voter's role — superusers bypass role restrictions entirely
         voter_role: Optional[str] = None
         if is_superuser:
             voter_role = "Super Admin"
@@ -255,11 +255,9 @@ class ApprovalService:
             voter_role = await self._get_user_role_name(voter_id, org_id)
 
         # Enforce required_roles if the request specifies any.
-        # We fail CLOSED: if we cannot determine the voter's role (no org_id,
-        # or the join returns None), the vote is rejected. This prevents a
-        # user with no org membership from bypassing role enforcement.
+        # Superusers bypass this check entirely.
         required = request.required_roles or []
-        if required:
+        if required and not is_superuser:
             if voter_role is None:
                 return None, (
                     "Unable to verify your role — organization membership "

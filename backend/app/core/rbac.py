@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, join, and_
 
-from app.models import User, Organization, OrganizationMember, Permission, Role
+from app.models import User, Organization, OrganizationMember, OrganizationRole, Permission, Role
 from app.repositories.role import RoleRepository, PermissionRepository
 
 logger = logging.getLogger(__name__)
@@ -113,8 +113,12 @@ class RBACManager:
             True if user has role, False otherwise
         """
         try:
+            # Join chain: OrganizationMember.role_id → OrganizationRole.id
+            #             → OrganizationRole.role_id → Role.id → Role.name
             stmt = select(Role.name).join(
-                OrganizationMember, OrganizationMember.role_id == Role.id
+                OrganizationRole, OrganizationRole.role_id == Role.id
+            ).join(
+                OrganizationMember, OrganizationMember.role_id == OrganizationRole.id
             ).where(
                 and_(
                     OrganizationMember.user_id == user_id,
