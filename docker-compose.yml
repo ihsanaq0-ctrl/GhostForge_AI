@@ -114,7 +114,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       
       # Database configuration
-            DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ghostforge}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ghostforge}
       
       # Cache configuration
       REDIS_URL: redis://redis:6379/0

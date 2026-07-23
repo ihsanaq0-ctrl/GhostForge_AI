@@ -2,14 +2,17 @@
 
 These tests verify the corrected 3-table join in check_role() after the bug fix:
 the old code joined OrganizationMember.role_id == Role.id directly, skipping
-OrganizationRole. These tests prove the corrected join actually resolves roles.
+OrganizationRole. These tests prove the corrected join actually resolves roles,
+and that the fix propagates through the full HTTP endpoint stack.
 """
 
 import pytest
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, insert
 
 from app.core.rbac import RBACManager
+from app.core.security import jwt_manager
 from app.models import User, Organization, Role, OrganizationRole, OrganizationMember
 
 
@@ -223,3 +226,106 @@ class TestRBAC:
 
         has_wrong_role = await RBACManager.check_role(db, user.id, org.id, "Analyst")
         assert has_wrong_role is False, f"check_role should return False for Analyst, got {has_wrong_role}"
+
+
+@pytest.mark.asyncio
+class TestRequireOrgAdmin:
+    """Endpoint-level tests for require_org_admin — proves the fix propagates through the full API stack."""
+
+    async def _create_org_chain(self, db: AsyncSession, user: User, role_name: str) -> tuple:
+        """Create org/role/member chain and return (org_id, token_with_org_id)."""
+        from app.repositories import OrganizationRepository, RoleRepository
+
+        org = await OrganizationRepository(db).create({
+            "name": f"Endpoint Test Org {role_name}",
+            "slug": f"ep-test-{role_name.lower().replace(' ', '-')}",
+            "description": f"Test org for {role_name}",
+            "max_users": 100,
+        })
+
+        role = await RoleRepository(db).create({
+            "name": role_name,
+            "description": f"Test role {role_name}",
+        })
+
+        await db.execute(
+            insert(OrganizationRole).values(
+                name=role_name,
+                description=f"Org role for {role_name}",
+                organization_id=org.id,
+                role_id=role.id,
+            )
+        )
+        await db.commit()
+
+        result = await db.execute(
+            select(OrganizationRole).where(
+                OrganizationRole.organization_id == org.id,
+                OrganizationRole.role_id == role.id,
+            )
+        )
+        org_role = result.scalars().first()
+
+        member = OrganizationMember(
+            user_id=user.id,
+            organization_id=org.id,
+            role_id=org_role.id,
+        )
+        db.add(member)
+        await db.commit()
+
+        token = jwt_manager.create_access_token({
+            "sub": str(user.id),
+            "org_id": str(org.id),
+            "is_superuser": user.is_superuser,
+        })
+
+        return (org.id, token)
+
+    async def test_admin_can_create_team_by_endpoint(
+        self, client: AsyncClient, db: AsyncSession, test_user: User
+    ):
+        """An org admin can POST /organizations/{org_id}/teams (proves check_role fix works end-to-end).
+
+        Uses POST instead of GET because the GET /organizations/{id} endpoint has a
+        pre-existing int-vs-str type comparison bug (separate from check_role).
+        """
+        test_user.is_superuser = False
+        db.add(test_user)
+        await db.commit()
+
+        org_id, token = await self._create_org_chain(db, test_user, "Organization Admin")
+
+        response = await client.post(
+            f"/api/v1/organizations/{org_id}/teams",
+            json={"name": "Test Team", "slug": "test-team", "organization_id": org_id},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        assert response.status_code == 201, (
+            f"Org admin should get 201, got {response.status_code}: {response.text}"
+        )
+        data = response.json()
+        assert data["name"] == "Test Team"
+
+    async def test_non_admin_gets_403_from_team_endpoint(
+        self, client: AsyncClient, db: AsyncSession, test_user: User
+    ):
+        """A non-admin user with 'Analyst' role gets 403 from require_org_admin."""
+        test_user.is_superuser = False
+        db.add(test_user)
+        await db.commit()
+
+        org_id, token = await self._create_org_chain(db, test_user, "Analyst")
+
+        response = await client.post(
+            f"/api/v1/organizations/{org_id}/teams",
+            json={"name": "Rogue Team", "slug": "rogue-team", "organization_id": org_id},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+        assert response.status_code == 403, (
+            f"Non-admin should get 403, got {response.status_code}: {response.text}"
+        )
+        data = response.json()
+        assert "Organization admin access required" in data["detail"]

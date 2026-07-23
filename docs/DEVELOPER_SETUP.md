@@ -42,6 +42,10 @@ REDIS_URL=redis://localhost:6379/0
 QDRANT_URL=http://localhost:6333
 SECRET_KEY=dev-local-insecure-key-do-not-use-in-production-12345" > .env
 
+# Run database migrations (REQUIRED after any schema change — alembic version is
+# stored in the database itself, so if you switch databases or reset, re-run this)
+alembic upgrade head
+
 # Start the backend
 uvicorn app.main:app --reload --port 8000
 ```
@@ -54,6 +58,17 @@ cd frontend
 npm install
 npm run dev
 ```
+
+### ⚠️ Migration discipline
+Every new Alembic migration must be applied to the **actual development database**
+as part of the same work session that writes it — not just tested against SQLite.
+A migration that passes `alembic upgrade head` against SQLite but has never been
+applied to PostgreSQL is not done. The session that wrote migrations 004 and 005
+tested them against SQLite but never applied them to the real database, which left
+the running application broken for weeks across all authenticated endpoints (the
+`token_blacklist` model referenced a `jti` column that didn't exist in PostgreSQL).
+Don't repeat this pattern: if you add a migration, apply it to the dev DB and
+confirm the schema before moving on.
 
 ### 5. Verify everything works
 
