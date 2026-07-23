@@ -1,0 +1,110 @@
+# GhostForge AI — Prometheus Alert Rules
+#
+# These rules are evaluated against metrics scraped by Prometheus.
+# When they fire, alerts are sent to AlertManager for routing.
+
+groups:
+  # ── Service availability ──────────────────────────────────────────
+  - name: ghostforge-service-health
+    interval: 30s
+    rules:
+      - alert: BackendDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backend API is down"
+          description: "The GhostForge backend has been unreachable for >1 minute."
+
+      - alert: FrontendDown
+        expr: up{job="nginx"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Frontend / Nginx is down"
+          description: "The nginx reverse proxy has been unreachable for >1 minute."
+
+      - alert: DatabaseDown
+        expr: up{job="postgres"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL is down"
+          description: "The database has been unreachable for >1 minute."
+
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: high
+        annotations:
+          summary: "Redis is down"
+          description: "The cache/queue has been unreachable for >1 minute."
+
+  # ── Resource usage ────────────────────────────────────────────────
+  - name: ghostforge-resource-health
+    interval: 60s
+    rules:
+      - alert: HighCPUUsage
+        expr: 100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High CPU usage ({{ $value }}%)"
+          description: "CPU usage has been above 80% for 10 minutes on {{ $labels.instance }}."
+
+      - alert: HighMemoryUsage
+        expr: (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High memory usage ({{ $value }}%)"
+          description: "Memory usage has been above 85% for 10 minutes on {{ $labels.instance }}."
+
+      - alert: DiskSpaceLow
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: "Disk space low ({{ $value }}% available)"
+          description: "Disk has less than 10% free space on {{ $labels.instance }}."
+
+  # ── Backend application metrics ──────────────────────────────────
+  - name: ghostforge-application
+    interval: 30s
+    rules:
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) * 100 > 5
+        for: 5m
+        labels:
+          severity: high
+        annotations:
+          summary: "High error rate ({{ $value }}%)"
+          description: "Backend HTTP 5xx errors exceed 5% of total requests over 5 minutes."
+
+      - alert: SlowResponses
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Slow responses (p95 > 2s)"
+          description: "95th percentile response time exceeds 2 seconds."
+
+  # ── Watchdog (always-firing, confirms the pipeline is alive) ─────
+  - name: ghostforge-watchdog
+    interval: 60s
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Watchdog alert"
+          description: "This alert always fires. It confirms AlertManager is receiving alerts from Prometheus."

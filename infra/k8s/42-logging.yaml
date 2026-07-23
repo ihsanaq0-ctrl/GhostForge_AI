@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ghostforge-logging-config
+  namespace: ghostforge
+  labels:
+    app.kubernetes.io/name: ghostforge
+    app.kubernetes.io/part-of: ghostforge
+data:
+  log-config.yaml: |
+    version: 1
+    disable_existing_loggers: false
+    formatters:
+      json:
+        format: '%(asctime)s %(name)s %(levelname)s %(message)s'
+        datefmt: '%Y-%m-%dT%H:%M:%SZ'
+      standard:
+        format: '%(asctime)s [%(levelname)s] %(name)s: %(message)s'
+        datefmt: '%Y-%m-%d %H:%M:%S'
+    handlers:
+      console:
+        class: logging.StreamHandler
+        level: DEBUG
+        formatter: json
+        stream: ext://sys.stdout
+    loggers:
+      '':
+        level: INFO
+        handlers: [console]
+        propagate: true
+      ghostforge:
+        level: INFO
+        handlers: [console]
+        propagate: false
+      sqlalchemy:
+        level: WARNING
+        handlers: [console]
+        propagate: false
+    root:
+      level: INFO
+      handlers: [console]

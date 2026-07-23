@@ -1,0 +1,207 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: ghostforge-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ghostforge}
+      POSTGRES_INITDB_ARGS: ""
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ghostforge} -d ${POSTGRES_DB:-ghostforge}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: ghostforge-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+
+  qdrant:
+    image: qdrant/qdrant:v1.7.4
+    container_name: ghostforge-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    environment:
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: ghostforge-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/certs/ghostforge-dev.crt:/etc/nginx/certs/ghostforge-dev.crt:ro
+      - ./infra/certs/ghostforge-dev.key:/etc/nginx/certs/ghostforge-dev.key:ro
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.1.32
+    container_name: ghostforge-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ghostforge-backend
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    environment:
+      # App configuration
+      APP_ENV: local
+      APP_NAME: GhostForge AI
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      
+      # Database configuration
+            DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ghostforge}
+      
+      # Cache configuration
+      REDIS_URL: redis://redis:6379/0
+      
+      # Vector database configuration
+      QDRANT_URL: http://qdrant:6333
+      
+      # Security configuration
+      SECRET_KEY: ${SECRET_KEY:-change-me-for-local-development}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      
+      # Tool execution configuration
+      TOOL_EXECUTION_MODE: ${TOOL_EXECUTION_MODE:-docker}
+      HIGH_RISK_ACTIONS_REQUIRE_APPROVAL: ${HIGH_RISK_ACTIONS_REQUIRE_APPROVAL:-true}
+      DEFAULT_TOOL_NETWORK_POLICY: ${DEFAULT_TOOL_NETWORK_POLICY:-deny_external}
+      
+      # Model configuration
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-local}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      
+      # External services (optional ??? all free/self-hosted)
+      WAZUH_BASE_URL: ${WAZUH_BASE_URL:-}
+      WAZUH_API_TOKEN: ${WAZUH_API_TOKEN:-}
+      VELOCIRAPTOR_BASE_URL: ${VELOCIRAPTOR_BASE_URL:-}
+      VELOCIRAPTOR_API_KEY: ${VELOCIRAPTOR_API_KEY:-}
+      MISP_BASE_URL: ${MISP_BASE_URL:-}
+      MISP_API_KEY: ${MISP_API_KEY:-}
+      ABUSEIPDB_API_KEY: ${ABUSEIPDB_API_KEY:-}
+      OTX_API_KEY: ${OTX_API_KEY:-}
+
+      # Notification services (free tier)
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-ghostforge@localhost}
+      
+      # Python environment
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./backend:/app
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ghostforge-frontend
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000',r=>process.exit(r.statusCode===200?0:1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      - backend
+    environment:
+      # Next.js configuration
+      NODE_ENV: development
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-https://localhost}
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    networks:
+      - ghostforge-network
+    restart: unless-stopped
+    command: npm run dev -- -p 3000
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  qdrant_data:
+    driver: local
+  ollama_data:
+    driver: local
+
+networks:
+  ghostforge-network:
+    driver: bridge

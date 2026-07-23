@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ghostforge
+  labels:
+    name: ghostforge
+    environment: production
+    app.kubernetes.io/name: ghostforge
+    app.kubernetes.io/part-of: ghostforge
