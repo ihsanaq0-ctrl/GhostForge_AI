@@ -232,7 +232,13 @@ async def logout(
         )
     raw_token = auth_header.removeprefix("Bearer ")
 
-    user_id = int(current_user.get("sub", 0))
+    sub = current_user.get("sub")
+    if sub is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload",
+        )
+    user_id = int(sub)
     jti = current_user.get("jti")
     exp = current_user.get("exp")
 

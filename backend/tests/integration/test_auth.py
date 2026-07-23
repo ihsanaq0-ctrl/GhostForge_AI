@@ -222,6 +222,22 @@ class TestAuthEndpoints:
 
         assert response.status_code == 401
 
+    async def test_logout_missing_sub_claim(self, client: AsyncClient):
+        """Test logout fails with token missing 'sub' claim."""
+        from app.core.security import jwt_manager
+
+        # Create a token missing the 'sub' claim
+        token_no_sub = jwt_manager.create_access_token(
+            data={"email": "nouser@example.com", "is_superuser": False}
+        )
+
+        response = await client.post(
+            "/api/v1/auth/logout",
+            headers={"Authorization": f"Bearer {token_no_sub}"},
+        )
+
+        assert response.status_code == 401
+
 
 @pytest.mark.asyncio
 class TestRBACEnforcement:
