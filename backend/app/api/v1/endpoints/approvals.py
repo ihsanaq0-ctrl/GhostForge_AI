@@ -159,7 +159,7 @@ async def approve_request(
             detail = error or "Approval request not found"
             if "not found" in detail.lower() and "request" in detail.lower():
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
-            if "Access denied" in detail:
+            if "Access denied" in detail or "Unable to verify your role" in detail:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
@@ -201,7 +201,7 @@ async def deny_request(
             detail = error or "Approval request not found"
             if "not found" in detail.lower() and "request" in detail.lower():
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
-            if "Access denied" in detail:
+            if "Access denied" in detail or "Unable to verify your role" in detail:
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 

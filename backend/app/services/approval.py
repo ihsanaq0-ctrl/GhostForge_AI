@@ -254,26 +254,26 @@ class ApprovalService:
         elif org_id:
             voter_role = await self._get_user_role_name(voter_id, org_id)
 
-        # Backward-compatible fallback: if we can't resolve the role (no org
-        # context, e.g. test tokens without org_id), log a warning and allow.
-        if voter_role is None and not org_id:
-            logger.warning(
-                f"Cannot resolve role for user {voter_id}: no org context. "
-                f"Vote allowed but role enforcement is bypassed."
-            )
-            voter_role = "Analyst"
-
-        # Enforce required_roles if the request specifies any
+        # Enforce required_roles if the request specifies any.
+        # We fail CLOSED: if we cannot determine the voter's role (no org_id,
+        # or the join returns None), the vote is rejected. This prevents a
+        # user with no org membership from bypassing role enforcement.
         required = request.required_roles or []
-        if required and voter_role not in required:
-            logger.warning(
-                f"Vote rejected: user {voter_id} has role '{voter_role}' "
-                f"but required roles are {required}"
-            )
-            return None, (
-                f"Access denied: your role '{voter_role}' is not authorized "
-                f"for this approval. Required roles: {', '.join(required)}"
-            )
+        if required:
+            if voter_role is None:
+                return None, (
+                    "Unable to verify your role — organization membership "
+                    "required to vote on approvals"
+                )
+            if voter_role not in required:
+                logger.warning(
+                    f"Vote rejected: user {voter_id} has role '{voter_role}' "
+                    f"but required roles are {required}"
+                )
+                return None, (
+                    f"Access denied: your role '{voter_role}' is not authorized "
+                    f"for this approval. Required roles: {', '.join(required)}"
+                )
 
         try:
             vote_entry = await self.vote_repo.create({
