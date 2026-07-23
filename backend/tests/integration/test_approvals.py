@@ -239,3 +239,54 @@ class TestApprovalService:
 
         pending, _ = await service.list_requests(status="pending")
         assert len(pending) == 0  # No requests yet, just workflows seeded
+
+    async def test_vote_rejected_wrong_role(self, db: AsyncSession):
+        """Test that a user WITHOUT the required role cannot vote.
+
+        The detection_rule_change workflow requires [Detection Engineer, SOC Lead].
+        User 2 has no org context, so role defaults to "Analyst" — which is NOT
+        in the required list, so the vote must be rejected.
+        """
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        req, _ = await service.request_approval(
+            "Wrong Role Test", "Desc", "detection_rule_change", 1
+        )
+        assert req is not None
+        assert req.required_roles == ["Detection Engineer", "SOC Lead"]
+
+        # User 2 has no org context — role resolves to "Analyst" fallback.
+        # "Analyst" is not in ["Detection Engineer", "SOC Lead"] — rejected.
+        result, error = await service.approve_request(
+            req.id, voter_id=2, reason="Trying anyway"
+        )
+        assert result is None
+        assert error is not None
+        assert "Access denied" in error
+        assert "Analyst" in error
+        assert "Detection Engineer" in error or "SOC Lead" in error
+
+    async def test_vote_accepted_correct_role(self, db: AsyncSession):
+        """Test that a user WITH the required role can vote.
+
+        The high_risk_action workflow requires [SOC Lead, Analyst, Analyst].
+        User 2 has no org context, so role defaults to "Analyst" — which IS
+        in the required list, so the vote should be accepted.
+        """
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        req, _ = await service.request_approval(
+            "Correct Role Test", "Desc", "high_risk_action", 1
+        )
+        assert req is not None
+
+        # User 2 — role resolves to "Analyst" (fallback), which IS in
+        # high_risk_action's required_roles = ["SOC Lead", "Analyst", "Analyst"]
+        result, error = await service.approve_request(
+            req.id, voter_id=2, reason="I am authorized"
+        )
+        assert result is not None
+        assert error is None
+        assert result.approved_votes == 1

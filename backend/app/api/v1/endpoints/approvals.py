@@ -138,7 +138,12 @@ async def approve_request(
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
     """Vote to approve a request."""
-    user_id = int(current_user.get("sub", 0))
+    sub = current_user.get("sub")
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
+    user_id = int(sub)
+    org_id = current_user.get("org_id")
+    is_superuser = current_user.get("is_superuser", False)
 
     try:
         service = ApprovalService(db)
@@ -146,13 +151,17 @@ async def approve_request(
             request_id=request_id,
             voter_id=user_id,
             reason=vote_data.reason,
+            org_id=org_id,
+            is_superuser=is_superuser,
         )
 
         if not result:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in (error or "").lower() else status.HTTP_400_BAD_REQUEST,
-                detail=error,
-            )
+            detail = error or "Approval request not found"
+            if "not found" in detail.lower() and "request" in detail.lower():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+            if "Access denied" in detail:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
         return ApprovalDetailResponse.model_validate(result)
 
@@ -171,7 +180,12 @@ async def deny_request(
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
     """Vote to deny a request."""
-    user_id = int(current_user.get("sub", 0))
+    sub = current_user.get("sub")
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
+    user_id = int(sub)
+    org_id = current_user.get("org_id")
+    is_superuser = current_user.get("is_superuser", False)
 
     try:
         service = ApprovalService(db)
@@ -179,13 +193,17 @@ async def deny_request(
             request_id=request_id,
             voter_id=user_id,
             reason=vote_data.reason,
+            org_id=org_id,
+            is_superuser=is_superuser,
         )
 
         if not result:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND if "not found" in (error or "").lower() else status.HTTP_400_BAD_REQUEST,
-                detail=error,
-            )
+            detail = error or "Approval request not found"
+            if "not found" in detail.lower() and "request" in detail.lower():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
+            if "Access denied" in detail:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
         return ApprovalDetailResponse.model_validate(result)
 

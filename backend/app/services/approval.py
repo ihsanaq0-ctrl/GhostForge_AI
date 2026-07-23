@@ -6,6 +6,9 @@ from datetime import datetime, timezone, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sqlalchemy import select, and_
+
+from app.models import Role, OrganizationMember, OrganizationRole
 from app.models.approval import (
     ApprovalRequest, ApprovalVote, ApprovalWorkflow,
     ApprovalStatus, ApprovalActionType, DEFAULT_WORKFLOWS,
@@ -111,18 +114,22 @@ class ApprovalService:
         request_id: int,
         voter_id: int,
         reason: Optional[str] = None,
+        org_id: Optional[int] = None,
+        is_superuser: bool = False,
     ) -> Tuple[Optional[ApprovalRequest], Optional[str]]:
         """Approve an approval request."""
-        return await self._cast_vote(request_id, voter_id, "approve", reason)
+        return await self._cast_vote(request_id, voter_id, "approve", reason, org_id, is_superuser)
 
     async def deny_request(
         self,
         request_id: int,
         voter_id: int,
         reason: Optional[str] = None,
+        org_id: Optional[int] = None,
+        is_superuser: bool = False,
     ) -> Tuple[Optional[ApprovalRequest], Optional[str]]:
         """Deny an approval request."""
-        return await self._cast_vote(request_id, voter_id, "deny", reason)
+        return await self._cast_vote(request_id, voter_id, "deny", reason, org_id, is_superuser)
 
     async def get_request(self, request_id: int) -> Optional[ApprovalRequest]:
         """Get approval request with votes."""
@@ -189,12 +196,38 @@ class ApprovalService:
 
     # Private helpers
 
+    async def _get_user_role_name(self, user_id: int, org_id: int) -> Optional[str]:
+        """Look up a user's role name via OrganizationMember -> OrganizationRole -> Role.
+
+        Args:
+            user_id: The user ID
+            org_id: The organization ID
+
+        Returns:
+            Role name string, or None if the user has no role in the org.
+        """
+        stmt = select(Role.name).join(
+            OrganizationRole, OrganizationRole.role_id == Role.id
+        ).join(
+            OrganizationMember, OrganizationMember.role_id == OrganizationRole.id
+        ).where(
+            and_(
+                OrganizationMember.user_id == user_id,
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.deleted_at.is_(None),
+            )
+        )
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
+
     async def _cast_vote(
         self,
         request_id: int,
         voter_id: int,
         vote: str,
         reason: Optional[str] = None,
+        org_id: Optional[int] = None,
+        is_superuser: bool = False,
     ) -> Tuple[Optional[ApprovalRequest], Optional[str]]:
         """Cast and process a vote on an approval request."""
         # Get request
@@ -214,9 +247,33 @@ class ApprovalService:
         if voter_id == request.requested_by:
             return None, "You cannot approve or deny your own request"
 
-        # Record vote
-        # Get voter's role (simplified - in production, look up from RBAC)
-        voter_role = "Analyst"
+        # Resolve voter's role — superusers bypass role restrictions
+        voter_role: Optional[str] = None
+        if is_superuser:
+            voter_role = "Super Admin"
+        elif org_id:
+            voter_role = await self._get_user_role_name(voter_id, org_id)
+
+        # Backward-compatible fallback: if we can't resolve the role (no org
+        # context, e.g. test tokens without org_id), log a warning and allow.
+        if voter_role is None and not org_id:
+            logger.warning(
+                f"Cannot resolve role for user {voter_id}: no org context. "
+                f"Vote allowed but role enforcement is bypassed."
+            )
+            voter_role = "Analyst"
+
+        # Enforce required_roles if the request specifies any
+        required = request.required_roles or []
+        if required and voter_role not in required:
+            logger.warning(
+                f"Vote rejected: user {voter_id} has role '{voter_role}' "
+                f"but required roles are {required}"
+            )
+            return None, (
+                f"Access denied: your role '{voter_role}' is not authorized "
+                f"for this approval. Required roles: {', '.join(required)}"
+            )
 
         try:
             vote_entry = await self.vote_repo.create({
@@ -224,7 +281,7 @@ class ApprovalService:
                 "voter_id": voter_id,
                 "vote": vote,
                 "reason": reason,
-                "voter_role": voter_role,
+                "voter_role": voter_role or "Unknown",
             })
 
             # Update counts
