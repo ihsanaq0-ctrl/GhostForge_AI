@@ -246,7 +246,12 @@ class AlertRepository(BaseRepository):
         ).group_by(self.model.severity)
 
         severity_result = await self.session.execute(severity_stmt)
-        severity_counts = dict(severity_result.all())
+        severity_counts = {}
+        for row in severity_result.all():
+            # Enum keys (AlertSeverity, AlertStatus) must be converted to strings
+            # for Pydantic v2 validation to accept them as dict keys.
+            key = row[0].value if hasattr(row[0], "value") else str(row[0])
+            severity_counts[key] = row[1]
 
         # Count by status
         status_stmt = select(
@@ -257,7 +262,10 @@ class AlertRepository(BaseRepository):
         ).group_by(self.model.status)
 
         status_result = await self.session.execute(status_stmt)
-        status_counts = dict(status_result.all())
+        status_counts = {}
+        for row in status_result.all():
+            key = row[0].value if hasattr(row[0], "value") else str(row[0])
+            status_counts[key] = row[1]
 
         return {
             "by_severity": severity_counts,

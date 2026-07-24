@@ -141,9 +141,9 @@ class IOCRepository(BaseRepository):
         return {
             "total": total,
             "by_type": {k.value if hasattr(k, "value") else str(k): v for k, v in type_result.items()},
-            "by_severity": dict(sev_result),
+            "by_severity": {k.value if hasattr(k, "value") else str(k): v for k, v in sev_result.items()},
             "by_status": {k.value if hasattr(k, "value") else str(k): v for k, v in stat_result.items()},
-            "by_tlp": dict(tlp_result),
+            "by_tlp": {k.value if hasattr(k, "value") else str(k): v for k, v in tlp_result.items()},
         }
 
     async def search_by_value(self, query: str, limit: int = 20) -> List[IOC]:

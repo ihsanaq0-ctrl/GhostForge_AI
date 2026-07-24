@@ -1,4 +1,6 @@
-const cspValue = `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${process.env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8001'}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
+const apiUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8001';
+const wsUrl = apiUrl.replace(/^http/, 'ws');
+const cspValue = `default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${apiUrl} ${wsUrl}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`;
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

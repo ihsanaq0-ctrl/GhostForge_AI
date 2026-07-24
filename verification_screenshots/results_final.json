@@ -1,0 +1,51 @@
+[
+  {
+    "page": "dashboard",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 3
+  },
+  {
+    "page": "alerts",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 4
+  },
+  {
+    "page": "cases",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 6
+  },
+  {
+    "page": "approvals",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 0
+  },
+  {
+    "page": "iocs",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 10
+  },
+  {
+    "page": "browser",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 0
+  },
+  {
+    "page": "chat",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "cors_count": 0
+  }
+]

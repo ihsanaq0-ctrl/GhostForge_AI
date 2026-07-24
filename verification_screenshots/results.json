@@ -1,0 +1,63 @@
+[
+  {
+    "page": "dashboard",
+    "status": "ERROR",
+    "dom_errors": [
+      "Connection Error"
+    ],
+    "visible_errors": [
+      "Connection Error"
+    ],
+    "tool_info": null
+  },
+  {
+    "page": "alerts",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "tool_info": null
+  },
+  {
+    "page": "cases",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "tool_info": null
+  },
+  {
+    "page": "approvals",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "tool_info": null
+  },
+  {
+    "page": "iocs",
+    "status": "OK",
+    "dom_errors": [],
+    "visible_errors": [],
+    "tool_info": null
+  },
+  {
+    "page": "browser",
+    "status": "ERROR",
+    "dom_errors": [
+      "Failed to load"
+    ],
+    "visible_errors": [
+      "Failed to load"
+    ],
+    "tool_info": null
+  },
+  {
+    "page": "chat",
+    "status": "ERROR",
+    "dom_errors": [
+      "WebSocket connection error"
+    ],
+    "visible_errors": [
+      "WebSocket connection error"
+    ],
+    "tool_info": null
+  }
+]

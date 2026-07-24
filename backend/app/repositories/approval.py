@@ -100,13 +100,19 @@ class ApprovalRequestRepository(BaseRepository):
         status_stmt = select(self.model.status, func.count(self.model.id)).where(
             self.model.deleted_at.is_(None)
         ).group_by(self.model.status)
-        status_result = dict((await self.session.execute(status_stmt)).all())
+        status_result = {}
+        for row in (await self.session.execute(status_stmt)).all():
+            key = row[0].value if hasattr(row[0], "value") else str(row[0])
+            status_result[key] = row[1]
 
         # Total by type
         type_stmt = select(self.model.action_type, func.count(self.model.id)).where(
             self.model.deleted_at.is_(None)
         ).group_by(self.model.action_type)
-        type_result = dict((await self.session.execute(type_stmt)).all())
+        type_result = {}
+        for row in (await self.session.execute(type_stmt)).all():
+            key = row[0].value if hasattr(row[0], "value") else str(row[0])
+            type_result[key] = row[1]
 
         # Total
         total_stmt = select(func.count(self.model.id)).where(self.model.deleted_at.is_(None))
