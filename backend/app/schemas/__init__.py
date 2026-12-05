@@ -94,6 +94,12 @@ from app.schemas.alert import (
     AlertFalsePositiveRequest,
     AlertStatsResponse,
 )
+from app.schemas.red_team import (
+    CampaignCreate,
+    PayloadGenerate,
+    C2ConfigCreate,
+    PurpleTeamExerciseCreate,
+)
 
 __all__ = [
     # User schemas
@@ -179,4 +185,9 @@ __all__ = [
     "AlertNoteAddRequest",
     "AlertFalsePositiveRequest",
     "AlertStatsResponse",
+    # Red Team schemas
+    "CampaignCreate",
+    "PayloadGenerate",
+    "C2ConfigCreate",
+    "PurpleTeamExerciseCreate",
 ]

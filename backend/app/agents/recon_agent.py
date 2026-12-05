@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
 
@@ -57,11 +57,12 @@ class ReconAgent(BaseAgent):
         try:
             payload = context.payload or {}
             handoff = payload.get("handoff", {})
+            organization_id = context.organization_id
 
             if handoff:
                 output = await self._deepen_recon(handoff)
             else:
-                output = await self._discover_assets(payload.get("parameters", {}))
+                output = await self._discover_assets(payload.get("parameters", {}), organization_id)
 
             self._increment_task_count()
             self._mark_idle()
@@ -80,11 +81,13 @@ class ReconAgent(BaseAgent):
                 output={"error": str(e)},
             )
 
-    async def _discover_assets(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
+    async def _discover_assets(self, parameters: Dict[str, Any],
+                               organization_id: int = 0) -> Dict[str, Any]:
         """Discover assets based on target scope.
 
         Args:
             parameters: Target domains, IPs, scope
+            organization_id: Organization ID for Rules of Engagement check
 
         Returns:
             Discovered assets and services
@@ -96,18 +99,69 @@ class ReconAgent(BaseAgent):
         discovered = []
         open_ports = []
 
-        # Try real recon via ToolRegistry (nmap/nuclei stubs)
+        # ── Rules of Engagement check (fail-closed) ──────────────────────
+        if not organization_id:
+            return {
+                "findings": {
+                    "target": target,
+                    "error": "Organization context is required to verify Rules of Engagement.",
+                },
+                "summary": f"Target {target} blocked: organization context required for RoE check.",
+                "confidence": 1.0,
+                "affected_hosts": [],
+                "open_ports": [],
+            }
+
+        try:
+            from app.repositories.rules_of_engagement import RuleOfEngagementRepository
+            from app.db.session import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as session:
+                roe_repo = RuleOfEngagementRepository(session)
+                approved = await roe_repo.is_target_approved(organization_id, target)
+                if not approved:
+                    logger.warning(
+                        f"Target {target} is NOT approved by Rules of Engagement (org {organization_id})"
+                    )
+                    return {
+                        "findings": {
+                            "target": target,
+                            "error": f"Target {target} is not approved in the Rules of Engagement.",
+                        },
+                        "summary": f"Target {target} is not approved in the Rules of Engagement.",
+                        "confidence": 1.0,
+                        "affected_hosts": [],
+                        "open_ports": [],
+                    }
+                logger.info(f"Target {target} is approved by Rules of Engagement (org {organization_id})")
+        except Exception as e:
+            logger.error(f"RoE verification failed (failing closed): {e}")
+            return {
+                "findings": {
+                    "target": target,
+                    "error": f"Rules of Engagement verification unavailable: {e}",
+                },
+                "summary": f"Target {target} blocked: RoE verification unavailable.",
+                "confidence": 1.0,
+                "affected_hosts": [],
+                "open_ports": [],
+            }
+
+        # Try real recon via ToolRegistry (nmap/nuclei)
         try:
             registry = await ToolRegistry.get_instance()
-            for tool_name in ("nmap_scanner", "nuclei_scanner"):
+            for tool_name, tool_action in (("nmap", "quick_scan"), ("nuclei", "scan_target")):
                 try:
                     tool = await registry.get_tool_by_name(tool_name)
-                    req = self._make_tool_request(tool_name, "scan", {
+                    req = self._make_tool_request(tool_name, tool_action, {
                         "target": target,
                         "ports": ports,
                         "scope": scope,
                     })
                     result = await tool.execute(req)
+                    status_val = result.status.value if hasattr(result.status, "value") else str(result.status)
+                    if status_val != "success":
+                        continue
                     output = result.normalized_output if hasattr(result, 'normalized_output') else {}
                     if isinstance(output, dict):
                         assets = output.get("assets", output.get("hosts", []))
@@ -120,19 +174,9 @@ class ReconAgent(BaseAgent):
         except Exception:
             logger.debug("ToolRegistry not available for recon")
 
-        # Fallback if no tools returned results
+        # Fallback if no tools returned results — return honest empty result
         if not discovered:
-            discovered = [
-                {"host": f"web-01.{target}", "ip": f"10.0.1.10", "type": "web_server", "services": ["nginx/1.24", "OpenSSH_9.0"]},
-                {"host": f"db-01.{target}", "ip": f"10.0.1.20", "type": "database", "services": ["PostgreSQL 15", "OpenSSH_9.0"]},
-                {"host": f"mail.{target}", "ip": f"10.0.1.30", "type": "mail_server", "services": ["Postfix", "Dovecot"]},
-            ]
-            for asset in discovered:
-                if "nginx" in " ".join(asset.get("services", [])):
-                    open_ports.append({"host": asset["host"], "port": 443, "service": "https"})
-                    open_ports.append({"host": asset["host"], "port": 80, "service": "http"})
-                if "OpenSSH" in " ".join(asset.get("services", [])):
-                    open_ports.append({"host": asset["host"], "port": 22, "service": "ssh"})
+            logger.warning(f"No recon tools produced results for {target} — returning empty discovery")
 
         return {
             "findings": {
@@ -159,26 +203,22 @@ class ReconAgent(BaseAgent):
         Returns:
             Extended recon results
         """
-        hosts = handoff.get("affected_hosts", [])
+        # Propagate verified handoff hosts without inventing synthetic IPs or subdomains
+        hosts = [str(h) for h in handoff.get("affected_hosts", []) if h]
         iocs = handoff.get("iocs", [])
-
-        additional_assets = []
-        for i, host in enumerate(hosts[:3]):
-            additional_assets.append({
-                "host": host,
-                "ip": f"10.0.1.{i + 50}",
-                "subdomains": [f"api.{host}", f"admin.{host}", f"dev.{host}"],
-            })
 
         return {
             "findings": {
                 "handoff_from": handoff.get("source_agent", "unknown"),
-                "additional_assets": additional_assets,
-                "total_enumerated": len(hosts) + len(additional_assets),
+                "additional_assets": [],
+                "total_enumerated": len(hosts),
             },
-            "summary": f"Recon expanded investigation, identified {len(additional_assets)} related asset(s)",
-            "confidence": 0.65,
-            "affected_hosts": hosts + [a["host"] for a in additional_assets],
+            "status": "unavailable" if not hosts else "handoff_received",
+            "summary": (
+                f"Recon received {len(hosts)} handoff host(s); no additional enumeration tool executed."
+            ),
+            "confidence": 0.0 if not hosts else 0.5,
+            "affected_hosts": hosts,
             "iocs": iocs,
         }
 
@@ -200,7 +240,7 @@ class ReconAgent(BaseAgent):
             AgentHealthReport
         """
         from app.agents.base.models import AgentHealthReport
-        from datetime import datetime
+        from datetime import datetime, timezone
 
         return AgentHealthReport(
             agent_id=self.agent_id,
@@ -208,5 +248,5 @@ class ReconAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="Recon Agent ready",
-            checked_at=datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )

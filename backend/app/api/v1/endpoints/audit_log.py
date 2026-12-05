@@ -1,14 +1,14 @@
 """Audit log API endpoints."""
 
 import logging
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
-from sqlalchemy import desc
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.dependencies import get_db, get_current_user
+from app.dependencies import get_db, get_auth_context, require_permission
+from app.dependencies.auth import AuthContext
 from app.models.auditlog import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -37,13 +37,18 @@ async def get_audit_logs(
     offset: int = Query(0, ge=0),
     action: Optional[str] = Query(None, description="Filter by action"),
     resource_type: Optional[str] = Query(None, description="Filter by resource type"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("audit:view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Get paginated audit logs."""
-    from sqlalchemy import select
-
-    stmt = select(AuditLog).order_by(desc(AuditLog.created_at)).offset(offset).limit(limit)
+    """Get paginated audit logs — scoped to the caller's organization."""
+    # Base query scoped to tenant
+    stmt = (
+        select(AuditLog)
+        .where(AuditLog.organization_id == ctx.organization_id)
+        .order_by(desc(AuditLog.created_at))
+        .offset(offset)
+        .limit(limit)
+    )
 
     if action:
         stmt = stmt.where(AuditLog.action == action)
@@ -53,40 +58,49 @@ async def get_audit_logs(
     result = await db.execute(stmt)
     logs = result.scalars().all()
 
-    # Get total count
-    count_stmt = select(AuditLog)
+    # Get total count — also scoped to tenant
+    count_stmt = select(func.count(AuditLog.id)).where(
+        AuditLog.organization_id == ctx.organization_id
+    )
     if action:
         count_stmt = count_stmt.where(AuditLog.action == action)
     if resource_type:
         count_stmt = count_stmt.where(AuditLog.resource_type == resource_type)
-    count_result = await db.execute(count_stmt)
-    total = len(count_result.scalars().all())
+    total = (await db.execute(count_stmt)).scalar() or 0
 
     return {
-        "logs": [_log_to_dict(l) for l in logs],
+        "logs": [_log_to_dict(log) for log in logs],
         "total": total,
         "limit": limit,
         "offset": offset,
     }
 
 
-@router.get("/logs/stats")
+@router.get("/logs/summary")
 async def get_audit_stats(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("audit:view")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Get audit log statistics."""
-    from sqlalchemy import func, select
+    """Get audit log statistics — scoped to the caller's organization."""
+    org_filter = AuditLog.organization_id == ctx.organization_id
 
-    stmt = select(AuditLog.action, func.count(AuditLog.id)).group_by(AuditLog.action)
+    stmt = (
+        select(AuditLog.action, func.count(AuditLog.id))
+        .where(org_filter)
+        .group_by(AuditLog.action)
+    )
     result = await db.execute(stmt)
     by_action = {row[0]: row[1] for row in result}
 
-    stmt2 = select(AuditLog.resource_type, func.count(AuditLog.id)).group_by(AuditLog.resource_type)
+    stmt2 = (
+        select(AuditLog.resource_type, func.count(AuditLog.id))
+        .where(org_filter)
+        .group_by(AuditLog.resource_type)
+    )
     result2 = await db.execute(stmt2)
     by_resource = {row[0]: row[1] for row in result2}
 
-    count_stmt = select(func.count(AuditLog.id))
+    count_stmt = select(func.count(AuditLog.id)).where(org_filter)
     total = (await db.execute(count_stmt)).scalar() or 0
 
     return {

@@ -1,7 +1,7 @@
 """Learning/Outcome Learning dependency providers (Phase 3)."""
 
 from app.core.config import settings
-from app.services.learning import InMemoryExperienceStore
+from app.services.learning import FeedbackService, InMemoryExperienceStore
 from app.services.learning_store import AbstractExperienceStore, PostgreSQLExperienceStore
 
 

@@ -38,6 +38,25 @@ class OrganizationRepository(BaseRepository[Organization]):
         result = await self.session.execute(query)
         return result.scalars().first()
 
+    async def get_by_user(self, user_id: int) -> List[Organization]:
+        """Get all active organizations that a user belongs to."""
+        query = (
+            select(Organization)
+            .join(
+                OrganizationMember,
+                OrganizationMember.organization_id == Organization.id,
+            )
+            .where(
+                and_(
+                    OrganizationMember.user_id == user_id,
+                    OrganizationMember.deleted_at.is_(None),
+                    Organization.deleted_at.is_(None),
+                )
+            )
+        )
+        result = await self.session.execute(query)
+        return list(result.scalars().all())
+
 
 class OrganizationMemberRepository(BaseRepository[OrganizationMember]):
     """Repository for OrganizationMember model."""

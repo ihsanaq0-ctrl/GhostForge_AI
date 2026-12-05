@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
 
@@ -168,7 +168,7 @@ class ThreatHunterAgent(BaseAgent):
                     tool = await registry.get_tool_by_name("abuseipdb")
                     req = self._make_tool_request("abuseipdb", "check_ip", {"ip": ioc_value})
                     result = await tool.execute(req)
-                    if result.status == "SUCCESS":
+                    if result.status == ExecutionStatus.SUCCESS:
                         enriched["abuseipdb"] = result.normalized_output
                         enriched["confidence"] = 0.7
                 except Exception:
@@ -179,7 +179,7 @@ class ThreatHunterAgent(BaseAgent):
                     tool = await registry.get_tool_by_name("otx")
                     req = self._make_tool_request("otx", "lookup_ioc", {"value": ioc_value, "type": "ip"})
                     result = await tool.execute(req)
-                    if result.status == "SUCCESS":
+                    if result.status == ExecutionStatus.SUCCESS:
                         enriched["otx"] = result.normalized_output
                         enriched["confidence"] = 0.7
                 except Exception:
@@ -229,7 +229,7 @@ class ThreatHunterAgent(BaseAgent):
             True if looks like IP
         """
         parts = value.split(".")
-        return len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts if p.isdigit())
+        return len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts)
 
     @staticmethod
     def _make_tool_request(tool_name: str, action: str, params: Dict) -> Any:
@@ -258,7 +258,7 @@ class ThreatHunterAgent(BaseAgent):
             AgentHealthReport
         """
         from app.agents.base.models import AgentHealthReport
-        from datetime import datetime
+        from datetime import datetime, timezone
 
         return AgentHealthReport(
             agent_id=self.agent_id,
@@ -266,5 +266,5 @@ class ThreatHunterAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="Threat Hunter Agent ready",
-            checked_at=datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )

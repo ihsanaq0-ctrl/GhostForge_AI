@@ -72,6 +72,11 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     # Backend selection — PostgreSQL persistence in production
     environment:
+      ENVIRONMENT: production
+      UNSAFE_FEATURES_ENABLED: "false"
+      TOOL_EXECUTION_MODE: disabled
+      HIGH_RISK_ACTIONS_REQUIRE_APPROVAL: "true"
+      DEFAULT_TOOL_NETWORK_POLICY: deny_external
       MEMORY_BACKEND: postgresql
       EXPERIENCE_STORE_BACKEND: postgresql
       QDRANT_ENABLED: "true"

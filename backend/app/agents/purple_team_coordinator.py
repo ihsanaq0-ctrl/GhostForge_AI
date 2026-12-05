@@ -11,13 +11,15 @@ Pipeline:
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
+from app.db.session import AsyncSessionLocal
+from app.repositories.report import AfterActionReportRepository
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +85,7 @@ class PurpleTeamCoordinator(BaseAgent):
             tags=["purple_team", "coordination", "detection_gap", "exercise"],
         )
         super().__init__(metadata)
+        self.exercise_history: List[Dict[str, Any]] = []
 
     async def initialize(self) -> None:
         """Initialize Purple Team resources."""
@@ -98,12 +101,13 @@ class PurpleTeamCoordinator(BaseAgent):
             AgentExecutionResult with exercise results
         """
         self._mark_busy(str(context.task_id))
-        started_at = datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
         try:
             payload = context.payload or {}
             task_type = payload.get("task_type", "exercise")
-            params = payload.get("parameters", {})
+            params = dict(payload.get("parameters", {}))
+            params.setdefault("organization_id", context.organization_id)
 
             if task_type == "exercise":
                 output = await self._run_exercise(params)
@@ -132,16 +136,38 @@ class PurpleTeamCoordinator(BaseAgent):
             )
 
     async def _run_exercise(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """Run a purple team exercise cycle.
+        """Run a purple team exercise cycle backed by real SIEM alert telemetry.
 
         Args:
-            parameters: scenario_name, red_team_agent_id, blue_team_agent_id
+            parameters: scenario_name, organization_id
 
         Returns:
-            Exercise results with coverage gaps
+            Exercise results with real telemetry-based detection coverage
         """
+        from sqlalchemy import select
+        from app.models.alert import Alert
+
         scenario_name = parameters.get("scenario_name", "phishing_to_beacon")
         scenario = SCENARIOS.get(scenario_name, SCENARIOS["phishing_to_beacon"])
+        org_id = parameters.get("organization_id")
+
+        observed_techniques: set[str] = set()
+        telemetry_source = "unavailable"
+
+        if org_id:
+            try:
+                async with AsyncSessionLocal() as session:
+                    stmt = select(Alert.mitre_techniques).where(
+                        Alert.organization_id == int(org_id),
+                        Alert.deleted_at.is_(None),
+                    )
+                    res = await session.execute(stmt)
+                    for row in res.scalars().all():
+                        if isinstance(row, list):
+                            observed_techniques.update(str(t) for t in row if t)
+                telemetry_source = "database_alerts"
+            except Exception as e:
+                logger.debug(f"Purple Team DB alert lookup unavailable: {e}")
 
         exercise_id = str(uuid4())[:8]
         cycles = []
@@ -150,9 +176,12 @@ class PurpleTeamCoordinator(BaseAgent):
             technique = red_action["technique"]
             blue_detection = scenario["blue_detections"][i] if i < len(scenario["blue_detections"]) else None
 
-            # Simulate detection measurement
-            detected = blue_detection is not None and (hash(technique) % 10 > 2)  # ~80% detection rate
-            detection_lag_seconds = (hash(technique) % 60) + 5 if detected else None
+            if telemetry_source == "database_alerts":
+                detected = technique in observed_techniques
+                coverage_status = "covered" if detected else "gap"
+            else:
+                detected = False
+                coverage_status = "unverified"
 
             cycles.append({
                 "cycle": i + 1,
@@ -160,9 +189,12 @@ class PurpleTeamCoordinator(BaseAgent):
                 "red_action": red_action["description"],
                 "blue_detection": blue_detection["detection"] if blue_detection else "No detection mapped",
                 "detected": detected,
-                "detection_lag_seconds": detection_lag_seconds,
-                "coverage_status": "covered" if detected else "gap",
+                "detection_lag_seconds": None,
+                "coverage_status": coverage_status,
             })
+
+        # Append to exercise history for reporting
+        self.exercise_history.extend(cycles)
 
         # Aggregate
         total = len(cycles)
@@ -174,6 +206,7 @@ class PurpleTeamCoordinator(BaseAgent):
             "exercise_id": exercise_id,
             "scenario": scenario["title"],
             "scenario_name": scenario_name,
+            "telemetry_source": telemetry_source,
             "total_techniques": total,
             "techniques_covered": covered,
             "technique_gaps": gaps,
@@ -183,37 +216,64 @@ class PurpleTeamCoordinator(BaseAgent):
                 "gaps": [c["technique"] for c in cycles if not c["detected"]],
             },
             "cycles": cycles,
-            "summary": f"Purple Team exercise {exercise_id}: {covered}/{total} techniques detected ({coverage_rate:.0%} coverage)",
-            "confidence": 0.9,
+            "summary": (
+                f"Purple Team exercise {exercise_id}: {covered}/{total} techniques verified "
+                f"({coverage_rate:.0%} coverage; telemetry={telemetry_source})"
+            ),
+            "confidence": 1.0 if telemetry_source == "database_alerts" else 0.0,
         }
 
     async def _generate_report(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """Generate a purple team exercise report.
+        """Generate a real after-action report based on actual exercise history.
 
         Args:
-            parameters: exercise_ids
+            parameters: exercise_ids, org_id
 
         Returns:
             Comprehensive exercise report
         """
-        exercise_ids = parameters.get("exercise_ids", [])
-        return {
-            "report_id": str(uuid4())[:8],
-            "exercises_analyzed": exercise_ids,
-            "exercises_count": len(exercise_ids) or 1,
-            "overall_coverage_rate": 0.72,
-            "top_gaps": [
-                {"technique": "T1059.005", "description": "Visual Basic for Applications", "risk": "high"},
-                {"technique": "T1550.002", "description": "Pass the Hash", "risk": "critical"},
-            ],
+        exercises = self.exercise_history
+
+        if not exercises:
+            return {
+                "status": "error",
+                "message": "No exercise data available to generate report.",
+            }
+
+        total_exercises = len(exercises)
+        detected_count = sum(1 for ex in exercises if ex.get("detected"))
+        coverage_rate = detected_count / total_exercises if total_exercises > 0 else 0
+
+        gaps = [ex.get("technique") for ex in exercises if not ex.get("detected")]
+        covered = [ex.get("technique") for ex in exercises if ex.get("detected")]
+
+        report_data = {
+            "total_exercises": total_exercises,
+            "overall_coverage_rate": round(coverage_rate, 2),
+            "detection_gaps": gaps,
+            "detection_covered": covered,
             "recommendations": [
-                "Enable AMSI for all scripting languages",
-                "Deploy Sysmon with advanced logging config",
-                "Configure ASR rules for LSASS protection",
-                "Enable PowerShell script block logging",
+                f"Improve detection capabilities for MITRE technique {gap}." for gap in gaps
             ],
-            "summary": "Purple Team exercise report: 72% detection coverage, 2 critical gaps identified",
+            "audit_trail": exercises,
         }
+
+        # Persist to database
+        org_id = parameters.get("org_id")
+        if org_id:
+            try:
+                async with AsyncSessionLocal() as session:
+                    repo = AfterActionReportRepository(session)
+                    await repo.create_report(
+                        org_id=org_id,
+                        report_data=report_data,
+                        campaign_id=None,
+                    )
+                    await session.commit()
+            except Exception as e:
+                logger.error(f"Failed to persist AAR to database: {e}")
+
+        return report_data
 
     async def _get_scenario(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
         """Get details about a specific exercise scenario.
@@ -244,5 +304,5 @@ class PurpleTeamCoordinator(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="Purple Team Coordinator ready",
-            checked_at=datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )

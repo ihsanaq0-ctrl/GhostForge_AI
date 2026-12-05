@@ -19,10 +19,9 @@ from uuid import UUID
 
 from app.knowledge_graph.base.models import EntityNode, EntityType, GraphQuery, Subgraph
 from app.knowledge_graph.base.store import GraphStore
-from app.knowledge_graph.base.types import RelationshipType, TraversalStrategy
+from app.knowledge_graph.base.types import RelationshipType
 from app.knowledge_graph.graph_rag.enhancer import GraphRAGEnhancer
 from app.knowledge_graph.traversal.engine import GraphTraversalEngine
-from app.memory.base.models import MemoryRecord
 
 logger = logging.getLogger("ghostforge.knowledge_graph.integration")
 

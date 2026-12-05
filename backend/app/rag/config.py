@@ -1,8 +1,10 @@
 """RAG layer configuration — all tunable values live here."""
 
-from typing import List
+from typing import List, Optional
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.config import settings
 
 
 class RAGConfig(BaseSettings):
@@ -22,7 +24,8 @@ class RAGConfig(BaseSettings):
     EMBEDDING_CACHE_TTL: int = 3600  # Seconds; cache repeated query embeddings to avoid re-computing
 
     # ====== Qdrant Configuration ======
-    QDRANT_URL: str = "http://localhost:6333"  # Inherited from app.core.config.settings
+    QDRANT_URL: str = getattr(settings, "QDRANT_URL", "http://localhost:6333")
+    QDRANT_API_KEY: Optional[str] = getattr(settings, "QDRANT_API_KEY", None)
     QDRANT_COLLECTION: str = "ghostforge_memories"  # Collection name
     QDRANT_TOP_K_DEFAULT: int = 10  # Default number of results
     QDRANT_TOP_K_MAX: int = 100  # Safety cap to prevent excessive memory usage
@@ -62,11 +65,11 @@ class RAGConfig(BaseSettings):
     # These patterns are checked case-insensitively in text before embedding
     # Any detected values are replaced with [REDACTED] to prevent credential leakage
 
-    class Config:
-        """Pydantic settings config."""
-        env_file = ".env"
-        env_prefix = "RAG_"
-        extra = "allow"  # Allow non-RAG env vars from .env file without crashing
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_prefix="RAG_",
+        extra="allow",
+    )
 
 
 # Global instance

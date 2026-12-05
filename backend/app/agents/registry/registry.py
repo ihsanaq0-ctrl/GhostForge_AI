@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
 
@@ -160,7 +160,7 @@ class AgentRegistry:
 
                 # Update runtime state
                 agent.runtime.status = AgentStatus.IDLE
-                agent.runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+                agent.runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
 
                 # Add to registry
                 self._agents[agent_id] = agent
@@ -320,7 +320,7 @@ class AgentRegistry:
                 status=agent.runtime.status,
                 checks={"exception": False},
                 message=f"Health check error: {str(e)}",
-                checked_at=datetime.utcnow().replace(tzinfo=None),
+                checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
             )
 
     async def get_registry_stats(self) -> dict:
@@ -415,7 +415,7 @@ class AgentRegistry:
                                 agent.runtime.status = AgentStatus.ERROR
                                 agent.runtime.error_message = report.message
 
-                        agent.runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+                        agent.runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
 
                     except Exception as e:
                         self._logger.error(

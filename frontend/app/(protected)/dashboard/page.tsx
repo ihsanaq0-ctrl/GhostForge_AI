@@ -20,10 +20,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<AlertStatsResponse>('/api/v1/alerts/stats/overview').catch(() => null),
-      api.get<CaseStatsResponse>('/api/v1/cases/stats/overview').catch(() => null),
-      api.get<IOCStatsResponse>('/api/v1/iocs/stats/overview').catch(() => null),
-      api.get<ApprovalStatsResponse>('/api/v1/approvals/stats/overview').catch(() => null),
+      api.get<AlertStatsResponse>('/api/v1/alerts/summary').catch(() => null),
+      api.get<CaseStatsResponse>('/api/v1/cases/summary').catch(() => null),
+      api.get<IOCStatsResponse>('/api/v1/iocs/summary').catch(() => null),
+      api.get<ApprovalStatsResponse>('/api/v1/approvals/summary').catch(() => null),
       api.get<AlertPaginatedResponse>('/api/v1/alerts?limit=5').catch(() => null),
     ]).then(([as, cs, is, ap, ra]) => {
       setAlertStats(as);

@@ -20,6 +20,7 @@ Usage:
 
 import json
 import logging
+import time
 from typing import Any, Callable, Optional, TypeVar
 from functools import wraps
 
@@ -29,25 +30,30 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
-# Lazy-init Redis client
+# Lazy-init Redis client + fast-fail circuit breaker when Redis is down
 _redis_client = None
+_redis_unavailable_until: float = 0.0
+_REDIS_BACKOFF_SECONDS: float = 30.0
 
 
 async def _get_client():
-    """Get or create Redis client for caching."""
-    global _redis_client
+    """Get or create Redis client for caching (fast-fails during backoff)."""
+    global _redis_client, _redis_unavailable_until
+    if time.monotonic() < _redis_unavailable_until:
+        return None
     if _redis_client is None:
         try:
             from redis.asyncio import Redis as AsyncRedis
             _redis_client = AsyncRedis.from_url(
                 settings.REDIS_URL,
-                socket_connect_timeout=2,
-                socket_timeout=2,
+                socket_connect_timeout=0.5,
+                socket_timeout=0.5,
                 decode_responses=True,
             )
             await _redis_client.ping()
             logger.debug("Cache: Redis connected")
         except Exception as e:
+            _redis_unavailable_until = time.monotonic() + _REDIS_BACKOFF_SECONDS
             logger.warning(f"Cache: Redis unavailable ({e}) — using pass-through")
             _redis_client = None
     return _redis_client
@@ -69,7 +75,14 @@ async def cache_get(key: str) -> Optional[Any]:
         data = await client.get(f"ghostforge:{key}")
         if data is None:
             return None
-        return json.loads(data)
+        value = json.loads(data)
+        # Legacy poisoned entries stored the repr() of response models as a
+        # plain string. Detect and discard them so callers recompute.
+        if isinstance(value, str) and "=" in value and "{" in value:
+            await client.delete(f"ghostforge:{key}")
+            logger.warning(f"Cache: discarded poisoned entry for {key}")
+            return None
+        return value
     except Exception as e:
         logger.debug(f"Cache get failed for {key}: {e}")
         return None
@@ -90,7 +103,21 @@ async def cache_set(key: str, value: Any, ttl_seconds: int = 300) -> bool:
         client = await _get_client()
         if client is None:
             return False
-        serialized = json.dumps(value, default=str)
+        # Pydantic models are not JSON-serializable; with default=str they
+        # silently serialize to their repr() string, which then fails
+        # response_model validation on cache hit (500s). Convert properly.
+        stored = value
+        if hasattr(value, "model_dump"):
+            try:
+                stored = value.model_dump(mode="json")
+            except Exception:
+                stored = value
+        elif hasattr(value, "dict"):
+            try:
+                stored = value.dict()
+            except Exception:
+                stored = value
+        serialized = json.dumps(stored, default=str)
         await client.setex(f"ghostforge:{key}", ttl_seconds, serialized)
         return True
     except Exception as e:

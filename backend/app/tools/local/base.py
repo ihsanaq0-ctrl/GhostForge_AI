@@ -10,7 +10,9 @@ import logging
 import re
 import shutil
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolMetadata, ToolHealthReport
 from app.tools.base.tool import BaseTool
@@ -41,7 +43,15 @@ def _validate_cidr(value: str, name: str = "target") -> str:
 
 
 def _validate_hostname(value: str, name: str = "target") -> str:
-    """Validate a hostname or IP address. Returns the value on success."""
+    """Validate a hostname, IP address, CIDR, or safe HTTP(S) URL. Returns the value on success."""
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith("-")
+        or any(ch.isspace() or ord(ch) < 32 for ch in value)
+    ):
+        raise ValueError(f"Invalid hostname/IP for '{name}': {value}")
+
     # IP address
     try:
         ipaddress.ip_address(value)
@@ -54,14 +64,16 @@ def _validate_hostname(value: str, name: str = "target") -> str:
         return value
     except ValueError:
         pass
-    # Hostname — simple check
+    # Hostname — strict RFC-style check
     hostname_re = re.compile(
         r"^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$"
     )
     if hostname_re.match(value) and len(value) <= 253:
         return value
-    # URL
-    if value.startswith("http://") or value.startswith("https://"):
+    # HTTP(S) URL — validate parsed scheme + netloc/hostname cleanly
+    parsed = urlparse(value)
+    if parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username and not parsed.password:
+        _validate_hostname(parsed.hostname.strip("[]"), name)
         return value
     raise ValueError(f"Invalid hostname/IP for '{name}': {value}")
 
@@ -131,7 +143,7 @@ class LocalTool(BaseTool, ABC):
 
     async def execute(self, request: ToolExecutionRequest) -> ToolExecutionResult:
         """Execute a tool action — runs the local binary as a subprocess."""
-        started_at = __import__("datetime").datetime.utcnow()
+        started_at = datetime.now(timezone.utc)
         self._mark_busy(str(request.tool_execution_id))
 
         try:
@@ -216,7 +228,7 @@ class LocalTool(BaseTool, ABC):
             status=ToolStatus.READY if healthy else ToolStatus.ERROR,
             checks={"binary_exists": healthy},
             message=f"{self.EXECUTABLE_NAME} is {'available' if healthy else 'not found'}",
-            checked_at=dt.utcnow(),
+            checked_at=dt.now(timezone.utc),
         )
 
     def _build_result(
@@ -229,7 +241,7 @@ class LocalTool(BaseTool, ABC):
         started_at: Any = None,
     ) -> ToolExecutionResult:
         from datetime import datetime as dt
-        completed = dt.utcnow()
+        completed = dt.now(timezone.utc)
         duration = int((completed - started_at).total_seconds() * 1000) if started_at else 0
         return ToolExecutionResult(
             tool_execution_id=request.tool_execution_id,

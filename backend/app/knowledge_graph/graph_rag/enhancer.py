@@ -22,7 +22,7 @@ from app.knowledge_graph.base.models import (
     Subgraph,
 )
 from app.knowledge_graph.base.store import GraphStore
-from app.knowledge_graph.base.types import RelationshipType
+from app.knowledge_graph.base.types import RelationshipType, TraversalStrategy
 from app.knowledge_graph.traversal.engine import GraphTraversalEngine
 from app.memory.base.models import MemoryRecord
 from app.rag.schemas.rag import RetrievalResult
@@ -66,22 +66,9 @@ class GraphRAGEnhancer:
         retrieval_result: RetrievalResult,
         max_depth: int = 2,
         max_nodes_per_record: int = 10,
+        organization_id: Optional[str] = None,
     ) -> EnrichedRetrieval:
-        """Enrich retrieval results with graph context.
-
-        For each record in the retrieval result:
-        1. Look for matching entity nodes in the graph
-        2. Traverse from those nodes to find related entities
-        3. Merge all found graph context
-
-        Args:
-            retrieval_result: Results from MemoryRetriever.
-            max_depth: How far to traverse from matched entities.
-            max_nodes_per_record: Max graph nodes to add per record.
-
-        Returns:
-            EnrichedRetrieval with original + graph context.
-        """
+        """Enrich retrieval results with graph context scoped by organization."""
         import time
         start_time = time.monotonic()
 
@@ -90,26 +77,38 @@ class GraphRAGEnhancer:
         entity_types_found: set = set()
 
         for record in retrieval_result.records[:10]:  # Top 10 records
-            # Try to find graph entities matching this memory
-            matched_entities = self._find_entities_for_record(record)
+            record_org = organization_id or (
+                str(record.metadata.organization_id)
+                if getattr(record.metadata, "organization_id", None) is not None
+                else None
+            )
+            # Try to find graph entities matching this memory within tenant scope
+            matched_entities = self._find_entities_for_record(
+                record, organization_id=record_org
+            )
 
             for entity in matched_entities[:max_nodes_per_record]:
                 all_graph_nodes[entity.entity_id] = entity
                 entity_types_found.add(entity.entity_type)
 
-                # Traverse to find related entities using public query API
+                # Traverse to find related entities within the same organization
                 query = GraphQuery(
-                    query_text="",
+                    query_text=entity.name,
+                    organization_id=record_org,
                     max_depth=max_depth,
                     limit=max_nodes_per_record,
                 )
-                result = await self._traversal.query(query, strategy="bfs")
+                result = await self._traversal.query(query, strategy=TraversalStrategy.BFS)
 
                 for nid, node in result.subgraph.nodes.items():
+                    if record_org is not None and node.organization_id != record_org:
+                        continue
                     all_graph_nodes[nid] = node
                     entity_types_found.add(node.entity_type)
 
-                all_graph_relationships.extend(result.subgraph.relationships)
+                for rel in result.subgraph.relationships:
+                    if rel.source_id in all_graph_nodes and rel.target_id in all_graph_nodes:
+                        all_graph_relationships.append(rel)
 
         # Build the graph context
         graph_context = Subgraph(
@@ -135,28 +134,14 @@ class GraphRAGEnhancer:
         relationship_types: Optional[List[RelationshipType]] = None,
         limit: int = 20,
         max_depth: int = 2,
+        organization_id: Optional[str] = None,
     ) -> Subgraph:
-        """Direct graph search — bypass vector search, use graph relationships.
-
-        Useful for:
-        - Relationship discovery ("what else is this actor connected to?")
-        - Graph-first queries when vector search is unnecessary
-        - Proactive threat hunting via graph patterns
-
-        Args:
-            query_text: Text to match against entity names/descriptions.
-            entity_types: Optional filter by entity types.
-            relationship_types: Optional filter by relationship types.
-            limit: Max results.
-            max_depth: Traversal depth from matched entities.
-
-        Returns:
-            Subgraph of matching entities and their relationships.
-        """
+        """Direct graph search — bypass vector search, use graph relationships."""
         gq = GraphQuery(
             query_text=query_text,
             entity_types=entity_types,
             relationship_types=relationship_types,
+            organization_id=organization_id,
             limit=limit,
             max_depth=max_depth,
         )
@@ -207,47 +192,44 @@ class GraphRAGEnhancer:
 
         return round(min(connection_score + diversity_score + weight_score, 0.3), 4)
 
-    def _find_entities_for_record(self, record: MemoryRecord) -> List[EntityNode]:
-        """Find graph entities that correspond to a memory record.
-
-        Tries multiple strategies:
-        1. Exact source_memory_id match
-        2. Name/title match
-        3. Tag overlap
-
-        Args:
-            record: The memory record.
-
-        Returns:
-            List of matching entity nodes.
-        """
+    def _find_entities_for_record(
+        self,
+        record: MemoryRecord,
+        organization_id: Optional[str] = None,
+    ) -> List[EntityNode]:
+        """Find graph entities that correspond to a memory record within org scope."""
         matched: List[EntityNode] = []
         seen: set = set()
 
         memory_id = record.metadata.memory_id
         title = record.metadata.title
         tags = record.metadata.tags
+        org_scope = organization_id or (
+            str(record.metadata.organization_id)
+            if getattr(record.metadata, "organization_id", None) is not None
+            else None
+        )
 
         # Strategy 1: source_memory_id match
-        for node in self._store.get_all_nodes():
+        for node in self._store.get_all_nodes(organization_id=org_scope):
             if node.source_memory_id == memory_id:
                 if node.entity_id not in seen:
                     matched.append(node)
                     seen.add(node.entity_id)
 
         # Strategy 2: name/title match
-        name_match = self._store.find_entity_by_name(title)
+        name_match = self._store.find_entity_by_name(title, organization_id=org_scope)
         if name_match and name_match.entity_id not in seen:
             matched.append(name_match)
             seen.add(name_match.entity_id)
 
         # Strategy 3: tag overlap (partial)
         for tag in tags:
-            tag_ids = self._store.get_nodes_by_tag(tag)
+            tag_ids = self._store.get_nodes_by_tag(tag, organization_id=org_scope)
             for eid in list(tag_ids)[:3]:  # Limit tag matches
                 if eid not in seen:
                     node = self._store.get_node(eid)
-                    if node:
+                    if node and (org_scope is None or node.organization_id == org_scope):
                         matched.append(node)
                         seen.add(eid)
 

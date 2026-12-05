@@ -30,10 +30,14 @@ class SharedFixtures:
             "max_users": 100,
         })
 
-        role = await RoleRepository(db).create({
-            "name": role_name,
-            "description": f"Test role {role_name}",
-        })
+        role = (
+            await db.execute(select(Role).where(Role.name == role_name))
+        ).scalars().first()
+        if not role:
+            role = await RoleRepository(db).create({
+                "name": role_name,
+                "description": f"Test role {role_name}",
+            })
 
         # Create OrganizationRole linking org + role
         await db.execute(
@@ -79,9 +83,14 @@ class TestApprovalEndpoints(SharedFixtures):
     """Integration tests for /api/v1/approvals endpoints."""
 
     async def test_request_approval_success(
-        self, client: AsyncClient, access_token: str, db: AsyncSession
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test creating an approval request."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-req-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         service = ApprovalService(db)
         await service.initialize_workflows()
 
@@ -95,13 +104,14 @@ class TestApprovalEndpoints(SharedFixtures):
                 "target_id": 42,
                 "risk_justification": "Active threat detected, immediate action required",
             },
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 201
         data = response.json()
         assert data["title"] == "Emergency firewall rule change"
         assert data["status"] == "pending"
+        assert data["organization_id"] == org_id
         assert data["required_votes"] > 0
         assert "id" in data
 
@@ -120,17 +130,26 @@ class TestApprovalEndpoints(SharedFixtures):
         assert response.status_code == 422
 
     async def test_list_approvals(
-        self, client: AsyncClient, access_token: str, db: AsyncSession
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test listing approval requests."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-list-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         service = ApprovalService(db)
         await service.initialize_workflows()
-        await service.request_approval("Test 1", "Description", "high_risk_action", 1)
-        await service.request_approval("Test 2", "Description", "detection_rule_change", 1)
+        await service.request_approval(
+            "Test 1", "Description", "high_risk_action", 1, organization_id=org_id
+        )
+        await service.request_approval(
+            "Test 2", "Description", "detection_rule_change", 1, organization_id=org_id
+        )
 
         response = await client.get(
             "/api/v1/approvals?page=1&limit=50",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -139,16 +158,23 @@ class TestApprovalEndpoints(SharedFixtures):
         assert data["total"] >= 2
 
     async def test_list_approvals_filtering(
-        self, client: AsyncClient, access_token: str, db: AsyncSession
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test filtering approvals by status."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-filter-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         service = ApprovalService(db)
         await service.initialize_workflows()
-        await service.request_approval("Filter Test", "Desc", "high_risk_action", 1)
+        await service.request_approval(
+            "Filter Test", "Desc", "high_risk_action", 1, organization_id=org_id
+        )
 
         response = await client.get(
             "/api/v1/approvals?status=pending",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -157,16 +183,23 @@ class TestApprovalEndpoints(SharedFixtures):
             assert a["status"] == "pending"
 
     async def test_get_approval_status(
-        self, client: AsyncClient, access_token: str, db: AsyncSession
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test getting approval request detail."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-detail-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         service = ApprovalService(db)
         await service.initialize_workflows()
-        req, _ = await service.request_approval("Detail Test", "Desc", "high_risk_action", 1)
+        req, _ = await service.request_approval(
+            "Detail Test", "Desc", "high_risk_action", 1, organization_id=org_id
+        )
 
         response = await client.get(
             f"/api/v1/approvals/{req.id}",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -176,12 +209,17 @@ class TestApprovalEndpoints(SharedFixtures):
         assert "votes" in data
 
     async def test_get_approval_not_found(
-        self, client: AsyncClient, access_token: str
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test getting non-existent approval returns 404."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-notfound-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         response = await client.get(
             "/api/v1/approvals/99999",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 404
 
@@ -199,7 +237,7 @@ class TestApprovalEndpoints(SharedFixtures):
         await service.initialize_workflows()
         # Create with different user so self-approval check passes
         req, _ = await service.request_approval(
-            "Approve Test", "Desc", "high_risk_action", 999
+            "Approve Test", "Desc", "high_risk_action", 999, organization_id=org_id
         )
 
         response = await client.post(
@@ -224,7 +262,7 @@ class TestApprovalEndpoints(SharedFixtures):
         service = ApprovalService(db)
         await service.initialize_workflows()
         req, _ = await service.request_approval(
-            "Deny Test", "Desc", "high_risk_action", 999
+            "Deny Test", "Desc", "high_risk_action", 999, organization_id=org_id
         )
 
         response = await client.post(
@@ -238,32 +276,42 @@ class TestApprovalEndpoints(SharedFixtures):
         assert "votes" in data
 
     async def test_approve_nonexistent_request(
-        self, client: AsyncClient, access_token: str
+        self, client: AsyncClient, db: AsyncSession, test_user
     ):
-        """Test approving non-existent request returns 404.
+        """Test approving non-existent request returns 404."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-approve-404"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
 
-        Uses a regular access_token (no org context) but the 404 check
-        happens before the role check — not-found errors come first.
-        """
         response = await client.post(
             "/api/v1/approvals/99999/approve",
             json={"vote": "approve"},
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         assert response.status_code == 404
 
     async def test_get_approval_stats(
-        self, client: AsyncClient, access_token: str, db: AsyncSession
+        self, client: AsyncClient, test_user, db: AsyncSession
     ):
         """Test getting approval statistics."""
+        org_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Analyst", "ep-stats-org"
+        )
+        token = self._make_token_with_org(test_user.id, org_id)
+
         service = ApprovalService(db)
         await service.initialize_workflows()
-        await service.request_approval("Stats Test 1", "Desc", "high_risk_action", 1)
-        await service.request_approval("Stats Test 2", "Desc", "detection_rule_change", 1)
+        await service.request_approval(
+            "Stats Test 1", "Desc", "high_risk_action", 1, organization_id=org_id
+        )
+        await service.request_approval(
+            "Stats Test 2", "Desc", "detection_rule_change", 1, organization_id=org_id
+        )
 
         response = await client.get(
-            "/api/v1/approvals/stats/overview",
-            headers={"Authorization": f"Bearer {access_token}"},
+            "/api/v1/approvals/summary",
+            headers={"Authorization": f"Bearer {token}"},
         )
 
         assert response.status_code == 200
@@ -275,14 +323,14 @@ class TestApprovalEndpoints(SharedFixtures):
     async def test_vote_no_org_context_rejected(
         self, client: AsyncClient, access_token: str, db: AsyncSession
     ):
-        """Test that a token without org_id cannot vote (regression test for fail-closed)."""
+        """Test that a caller with no org membership cannot vote (fail-closed)."""
         service = ApprovalService(db)
         await service.initialize_workflows()
         req, _ = await service.request_approval(
-            "No Org Vote", "Desc", "high_risk_action", 999
+            "No Org Vote", "Desc", "high_risk_action", 999, organization_id=1
         )
 
-        # access_token fixture has no org_id → should be rejected with 403
+        # User 1 has no OrganizationMember in org 1 → should be rejected with 403
         response = await client.post(
             f"/api/v1/approvals/{req.id}/approve",
             json={"vote": "approve", "reason": "No org"},
@@ -292,6 +340,157 @@ class TestApprovalEndpoints(SharedFixtures):
         assert response.status_code == 403
         data = response.json()
         assert "organization membership" in data["detail"].lower()
+
+    async def test_no_org_context_rejected_all_endpoints(
+        self, client: AsyncClient, access_token: str
+    ):
+        """Tokens without org_id fail closed with 403 on all approval endpoints."""
+        from app.main import app
+        from app.dependencies import get_auth_context
+
+        saved_override = app.dependency_overrides.pop(get_auth_context, None)
+        try:
+            headers = {"Authorization": f"Bearer {access_token}"}
+            r_req = await client.post(
+                "/api/v1/approvals/request",
+                json={
+                    "title": "No Org Request",
+                    "description": "Should fail",
+                    "action_type": "high_risk_action",
+                },
+                headers=headers,
+            )
+            assert r_req.status_code == 403
+
+            for path in (
+                "/api/v1/approvals",
+                "/api/v1/approvals/summary",
+                "/api/v1/approvals/1",
+            ):
+                r = await client.get(path, headers=headers)
+                assert r.status_code == 403, f"Expected 403 on {path}, got {r.status_code}"
+        finally:
+            if saved_override is not None:
+                app.dependency_overrides[get_auth_context] = saved_override
+
+    async def test_cross_tenant_approval_isolation(
+        self, client: AsyncClient, db: AsyncSession, test_user
+    ):
+        """Org B cannot list, view, summarize, approve, or deny Org A approvals."""
+        from app.main import app
+        from app.dependencies import get_auth_context
+        from app.repositories import UserRepository
+
+        user_b = await UserRepository(db).create({
+            "email": "orgb-approver@test.com",
+            "username": "orgb_approver",
+            "full_name": "Org B Approver",
+            "password_hash": "hash",
+            "is_active": True,
+        })
+        org_a_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "SOC Lead", "xt-org-a"
+        )
+        org_b_id, _ = await self._create_org_role_chain(
+            db, user_b.id, "SOC Lead", "xt-org-b"
+        )
+        token_a = self._make_token_with_org(test_user.id, org_a_id)
+        token_b = self._make_token_with_org(user_b.id, org_b_id)
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        saved_override = app.dependency_overrides.pop(get_auth_context, None)
+        try:
+            # Org A creates approval with scope hash fields
+            resp_create = await client.post(
+                "/api/v1/approvals/request",
+                json={
+                    "title": "Org A Campaign",
+                    "description": "Sensitive action",
+                    "action_type": "campaign_launch",
+                    "target": "10.10.0.1",
+                    "target_type": "ip",
+                    "action_class": "exploit",
+                    "tool_name": "red_team",
+                    "tool_action": "campaign",
+                },
+                headers={"Authorization": f"Bearer {token_a}"},
+            )
+            assert resp_create.status_code == 201
+            created = resp_create.json()
+            assert created["organization_id"] == org_a_id
+            assert created["scope_hash"] is not None
+            assert created["required_votes"] >= 2
+            req_id = created["id"]
+
+            headers_b = {"Authorization": f"Bearer {token_b}"}
+            # Org B list & summary do not see Org A approval
+            list_b = await client.get("/api/v1/approvals", headers=headers_b)
+            assert list_b.status_code == 200
+            assert all(item["id"] != req_id for item in list_b.json()["approvals"])
+
+            summary_b = await client.get("/api/v1/approvals/summary", headers=headers_b)
+            assert summary_b.status_code == 200
+            assert summary_b.json()["total"] == 0
+
+            # Org B cannot fetch, approve, or deny Org A approval
+            assert (await client.get(f"/api/v1/approvals/{req_id}", headers=headers_b)).status_code == 404
+            assert (
+                await client.post(
+                    f"/api/v1/approvals/{req_id}/approve",
+                    json={"vote": "approve"},
+                    headers=headers_b,
+                )
+            ).status_code == 404
+            assert (
+                await client.post(
+                    f"/api/v1/approvals/{req_id}/deny",
+                    json={"vote": "deny"},
+                    headers=headers_b,
+                )
+            ).status_code == 404
+        finally:
+            if saved_override is not None:
+                app.dependency_overrides[get_auth_context] = saved_override
+
+    async def test_cross_tenant_roe_reference_rejected(
+        self, client: AsyncClient, db: AsyncSession, test_user
+    ):
+        """Org A cannot bind an approval request to Org B's RoE."""
+        from app.repositories import OrganizationRepository, UserRepository
+        from app.repositories.rules_of_engagement import RuleOfEngagementRepository
+
+        org_a_id, _ = await self._create_org_role_chain(
+            db, test_user.id, "Organization Admin", "roe-bind-a"
+        )
+        org_b = await OrganizationRepository(db).create({
+            "name": "RoE Owner B",
+            "slug": "roe-owner-b",
+            "max_users": 50,
+        })
+        roe_b = await RuleOfEngagementRepository(db).create_rule({
+            "organization_id": org_b.id,
+            "target": "10.0.0.1",
+            "target_type": "ip",
+            "action_classes": ["exploit"],
+            "is_active": True,
+        })
+        await db.commit()
+
+        token_a = self._make_token_with_org(test_user.id, org_a_id)
+        resp = await client.post(
+            "/api/v1/approvals/request",
+            json={
+                "title": "Cross-Org RoE Bind",
+                "description": "Must fail",
+                "action_type": "campaign_launch",
+                "roe_id": roe_b.id,
+            },
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert resp.status_code == 400
+        assert "rule of engagement" in resp.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
@@ -317,7 +516,7 @@ class TestApprovalService(SharedFixtures):
         service = ApprovalService(db)
         await service.initialize_workflows()
         req, _ = await service.request_approval(
-            "Self Test", "Desc", "high_risk_action", test_user.id
+            "Self Test", "Desc", "high_risk_action", test_user.id, organization_id=org_id
         )
 
         # Voter is the requestor — self-approval should be caught before role check
@@ -343,7 +542,7 @@ class TestApprovalService(SharedFixtures):
 
         # Create by user 999 so test_user (voter) is not the requestor
         req, _ = await service.request_approval(
-            "Double Vote", "Desc", "high_risk_action", 999
+            "Double Vote", "Desc", "high_risk_action", 999, organization_id=org_id
         )
 
         # First vote — Analyst is in high_risk_action's required_roles
@@ -385,7 +584,7 @@ class TestApprovalService(SharedFixtures):
 
         # Create by user 999 so test_user (voter) is not the requestor
         req, _ = await service.request_approval(
-            "Wrong Role Test", "Desc", "detection_rule_change", 999
+            "Wrong Role Test", "Desc", "detection_rule_change", 999, organization_id=org_id
         )
         assert req is not None
         assert req.required_roles == ["Detection Engineer", "SOC Lead"]
@@ -414,7 +613,7 @@ class TestApprovalService(SharedFixtures):
 
         # Create by user 999 so test_user (voter) is not the requestor
         req, _ = await service.request_approval(
-            "Correct Role Test", "Desc", "high_risk_action", 999
+            "Correct Role Test", "Desc", "high_risk_action", 999, organization_id=org_id
         )
         assert req is not None
 
@@ -467,7 +666,7 @@ class TestApprovalService(SharedFixtures):
         await service.initialize_workflows()
 
         req, _ = await service.request_approval(
-            "Real RBAC Test - Allowed", "Desc", "high_risk_action", 99
+            "Real RBAC Test - Allowed", "Desc", "high_risk_action", 99, organization_id=org_id
         )
         assert req is not None
 
@@ -500,7 +699,7 @@ class TestApprovalService(SharedFixtures):
         await service.initialize_workflows()
 
         req, _ = await service.request_approval(
-            "Real RBAC Test - Denied", "Desc", "high_risk_action", 99
+            "Real RBAC Test - Denied", "Desc", "high_risk_action", 99, organization_id=org_id
         )
         assert req is not None
 
@@ -644,7 +843,7 @@ class TestApprovalService(SharedFixtures):
         await service.initialize_workflows()
 
         req, _ = await service.request_approval(
-            "Orphan Vote", "Desc", "high_risk_action", 999
+            "Orphan Vote", "Desc", "high_risk_action", 999, organization_id=org.id
         )
         assert req is not None
 
@@ -656,3 +855,89 @@ class TestApprovalService(SharedFixtures):
         assert result is None
         assert error is not None
         assert "organization membership" in error.lower()
+
+    async def test_red_team_workflows_require_multi_vote(self, db: AsyncSession):
+        """Red-team and destructive workflows require >=2 privileged votes."""
+        from app.repositories import OrganizationRepository, UserRepository
+
+        org = await OrganizationRepository(db).create({
+            "name": "MultiVote Org",
+            "slug": "multivote-org",
+            "max_users": 50,
+        })
+        requester = await UserRepository(db).create({
+            "email": "mv-req@test.com",
+            "username": "mv_req",
+            "full_name": "MV Req",
+            "password_hash": "hash",
+            "is_active": True,
+        })
+        voter = await UserRepository(db).create({
+            "email": "mv-voter@test.com",
+            "username": "mv_voter",
+            "full_name": "MV Voter",
+            "password_hash": "hash",
+            "is_active": True,
+        })
+        # Give voter Organization Admin in org
+        from app.models import OrganizationMember, OrganizationRole
+        from app.repositories import RoleRepository
+        from sqlalchemy import insert
+
+        role = await RoleRepository(db).create({
+            "name": "Organization Admin",
+            "description": "Org admin",
+        })
+        await db.execute(
+            insert(OrganizationRole).values(
+                name="Organization Admin",
+                description="Org admin",
+                organization_id=org.id,
+                role_id=role.id,
+            )
+        )
+        await db.commit()
+        org_role = (
+            await db.execute(
+                select(OrganizationRole).where(
+                    OrganizationRole.organization_id == org.id,
+                    OrganizationRole.role_id == role.id,
+                )
+            )
+        ).scalars().first()
+        db.add(OrganizationMember(user_id=voter.id, organization_id=org.id, role_id=org_role.id))
+        await db.commit()
+
+        service = ApprovalService(db)
+        await service.initialize_workflows()
+
+        for action_type in (
+            "campaign_launch",
+            "payload_generation",
+            "c2_deployment",
+            "c2_teardown",
+            "purple_exercise",
+        ):
+            req, err = await service.request_approval(
+                f"Test {action_type}",
+                "Requires multi-vote",
+                action_type,
+                requester.id,
+                organization_id=org.id,
+            )
+            assert err is None and req is not None
+            assert req.required_votes >= 2
+            assert len(req.required_roles) >= 1
+
+        # Single vote on campaign_launch keeps it pending
+        req, _ = await service.request_approval(
+            "Single Vote Check",
+            "Should stay pending after 1 vote",
+            "campaign_launch",
+            requester.id,
+            organization_id=org.id,
+        )
+        updated, err = await service.approve_request(req.id, voter_id=voter.id, org_id=org.id)
+        assert err is None and updated is not None
+        assert updated.approved_votes == 1
+        assert (updated.status.value if hasattr(updated.status, "value") else updated.status) == "pending"

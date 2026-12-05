@@ -12,9 +12,11 @@ describe('Validation Schemas', () => {
       expect(result.success).toBe(false);
     });
 
-    it('rejects short password', () => {
+    it('rejects password shorter than 8 characters', () => {
       const result = loginSchema.safeParse({ email: 'test@example.com', password: 'short' });
       expect(result.success).toBe(false);
+      const sevenChars = loginSchema.safeParse({ email: 'test@example.com', password: '1234567' });
+      expect(sevenChars.success).toBe(false);
     });
   });
 

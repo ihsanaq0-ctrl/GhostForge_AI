@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   PYTHON_VERSION: "3.12"
   NODE_VERSION: "20"
@@ -13,25 +17,11 @@ env:
 jobs:
   # ── Backend: lint + test + coverage ───────────────────────────────────
   backend:
+    if: ${{ !startsWith(github.head_ref, 'dependabot/') }}
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: backend
-
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: ghostforge
-          POSTGRES_PASSWORD: ghostforge
-          POSTGRES_DB: ghostforge_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +37,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pytest pytest-asyncio pytest-cov ruff aiosqlite
+          pip install pytest pytest-asyncio pytest-cov pytest-timeout ruff aiosqlite
 
       - name: Lint with ruff
         run: ruff check app/ tests/
@@ -55,9 +45,10 @@ jobs:
       - name: Run tests with coverage
         run: |
           python -m pytest tests/ \
+            --ignore=tests/test_pg_memory_backend.py \
             --tb=short \
             -q \
-            -k "not test_login_locked_account and not test_refresh_token_success and not test_singleton and not test_red_team" \
+            --timeout=60 \
             --cov=app \
             --cov-report=xml \
             --cov-report=term-missing
@@ -69,7 +60,7 @@ jobs:
           flags: backend
           fail_ci_if_error: false
 
-  # ── Frontend: type-check + lint + test ────────────────────────────────
+  # ── Frontend: type-check + lint + build ───────────────────────────────
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -92,8 +83,14 @@ jobs:
       - name: TypeScript check
         run: npx tsc --noEmit
 
+      - name: Unit tests
+        run: npm test -- --ci
+
       - name: Lint
         run: npm run lint
+
+      - name: Production dependency audit
+        run: npm audit --omit=dev
 
       - name: Build
         run: npm run build

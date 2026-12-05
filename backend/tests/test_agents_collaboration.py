@@ -225,8 +225,10 @@ class TestReconAgent:
 
     @pytest.mark.asyncio
     async def test_recon_discover_assets(self):
-        """Test Recon discovers assets."""
+        """Test Recon discovers assets when approved by RoE and nmap returns hosts."""
+        from unittest.mock import AsyncMock, MagicMock, patch
         from app.agents.recon_agent import ReconAgent
+        from app.tools.base.types import ExecutionStatus
 
         agent = ReconAgent()
         context = AgentExecutionContext(
@@ -245,12 +247,31 @@ class TestReconAgent:
             correlation_id="test",
         )
 
-        result = await agent.execute(context)
+        mock_nmap = MagicMock()
+        mock_nmap.execute = AsyncMock(
+            return_value=MagicMock(
+                status=ExecutionStatus.SUCCESS,
+                normalized_output={"hosts": [{"host": "example.com"}], "open_ports": [443]},
+            )
+        )
+        mock_registry = MagicMock()
+        mock_registry.get_tool_by_name = AsyncMock(side_effect=[mock_nmap, LookupError("no nuclei")])
+
+        with (
+            patch(
+                "app.repositories.rules_of_engagement.RuleOfEngagementRepository.is_target_approved",
+                new_callable=AsyncMock,
+                return_value=True,
+            ),
+            patch("app.agents.recon_agent.ToolRegistry.get_instance", new_callable=AsyncMock, return_value=mock_registry),
+        ):
+            result = await agent.execute(context)
+
         assert result.status == ExecutionStatus.SUCCESS
         output = result.output or {}
         assert "discovered_assets" in output
-        assert len(output.get("discovered_assets", [])) > 0
-        assert "open_ports" in output
+        assert output.get("discovered_assets") == ["example.com"]
+        assert output.get("open_ports") == [443]
 
     @pytest.mark.asyncio
     async def test_recon_metadata(self):
@@ -380,6 +401,8 @@ class TestCollaborationPipeline:
             task_type="investigation",
             description="Investigate suspicious login alert",
             agent_names=["soc", "dfir", "threat_hunter"],
+            organization_id=1,
+            user_id=1,
             parameters={
                 "severity": "high",
                 "title": "Suspicious Login",
@@ -420,6 +443,8 @@ class TestCollaborationPipeline:
             task_type="investigation",
             description="Parallel investigation",
             agent_names=["soc", "dfir", "recon"],
+            organization_id=1,
+            user_id=1,
         )
 
         agents = {
@@ -447,6 +472,8 @@ class TestCollaborationPipeline:
             task_type="verdict",
             description="Determine if alert is true positive",
             agent_names=["soc", "dfir", "recon"],
+            organization_id=1,
+            user_id=1,
         )
 
         agents = {
@@ -475,6 +502,8 @@ class TestCollaborationPipeline:
             task_type="test",
             description="Missing agent",
             agent_names=["nonexistent_agent"],
+            organization_id=1,
+            user_id=1,
         )
 
         result = await pipeline.run(task, {})

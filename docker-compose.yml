@@ -3,8 +3,8 @@ services:
     image: postgres:15-alpine
     container_name: ghostforge-postgres
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER:-ghostforge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghostforge-dev-password}
       POSTGRES_DB: ${POSTGRES_DB:-ghostforge}
       POSTGRES_INITDB_ARGS: ""
     ports:
@@ -47,12 +47,7 @@ services:
       - "6334:6334"
     volumes:
       - qdrant_data:/qdrant/storage
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:6333/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
+
     environment:
       QDRANT_API_KEY: ${QDRANT_API_KEY:-}
     networks:
@@ -76,16 +71,6 @@ services:
       - ghostforge-network
     restart: unless-stopped
 
-  ollama:
-    image: ollama/ollama:0.1.32
-    container_name: ghostforge-ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama_data:/root/.ollama
-    networks:
-      - ghostforge-network
-    restart: unless-stopped
 
   backend:
     build:
@@ -106,24 +91,27 @@ services:
       redis:
         condition: service_healthy
       qdrant:
-        condition: service_healthy
+        condition: service_started
     environment:
       # App configuration
-      APP_ENV: local
+      ENVIRONMENT: ${ENVIRONMENT:-local}
       APP_NAME: GhostForge AI
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000","https://localhost"]}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-["localhost","127.0.0.1","backend","ghostforge-backend"]}
       
       # Database configuration
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ghostforge}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-ghostforge}:${POSTGRES_PASSWORD:-ghostforge-dev-password}@postgres:5432/${POSTGRES_DB:-ghostforge}
       
       # Cache configuration
       REDIS_URL: redis://redis:6379/0
       
       # Vector database configuration
       QDRANT_URL: http://qdrant:6333
+      QDRANT_API_KEY: ${QDRANT_API_KEY:-}
       
-      # Security configuration
-      SECRET_KEY: ${SECRET_KEY:-change-me-for-local-development}
+      # Security configuration (>=32 chars required)
+      SECRET_KEY: ${SECRET_KEY:-ghostforge-local-dev-secret-key-min-32c}
       ALGORITHM: ${ALGORITHM:-HS256}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       
@@ -162,7 +150,9 @@ services:
     networks:
       - ghostforge-network
     restart: unless-stopped
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    # Single worker by default while Orchestrator, AgentRegistry, GraphStore, and
+    # WS sessions hold in-process state; externalize state before scaling workers.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WORKERS:-1}
 
   frontend:
     build:
@@ -182,7 +172,7 @@ services:
     environment:
       # Next.js configuration
       NODE_ENV: development
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-https://localhost}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -202,6 +192,9 @@ volumes:
   ollama_data:
     driver: local
 
+# Network: bridge (default) — suitable for single-host deployments.
+# For multi-host swarm/k8s deployments, switch to overlay driver or use the
+# Kubernetes manifests in infra/k8s/ instead of docker-compose.
 networks:
   ghostforge-network:
     driver: bridge

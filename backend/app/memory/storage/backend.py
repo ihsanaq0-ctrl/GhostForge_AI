@@ -2,7 +2,7 @@
 
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -158,7 +158,7 @@ class InMemoryBackend(AbstractStorageBackend):
 
         async with self._lock:
             results = []
-            start_time = datetime.utcnow()
+            start_time = datetime.now(timezone.utc)
 
             for record in self._records.values():
                 meta = record.metadata
@@ -202,7 +202,7 @@ class InMemoryBackend(AbstractStorageBackend):
             total = len(results)
             paginated = results[query.offset : query.offset + query.limit]
 
-            search_time_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+            search_time_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
 
             return MemorySearchResult(
                 records=paginated,
@@ -222,14 +222,14 @@ class InMemoryBackend(AbstractStorageBackend):
             access_count = record.metadata.access_count + 1
             object.__setattr__(record.metadata, "access_count", access_count)
             object.__setattr__(
-                record.metadata, "last_accessed_at", datetime.utcnow().replace(tzinfo=None)
+                record.metadata, "last_accessed_at", datetime.now(timezone.utc).replace(tzinfo=None)
             )
 
     async def get_expired_memories(self) -> List[MemoryRecord]:
         """Get all memories that have expired based on retention policy."""
         async with self._lock:
             expired = []
-            now = datetime.utcnow().replace(tzinfo=None)
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
 
             for record in self._records.values():
                 meta = record.metadata

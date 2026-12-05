@@ -8,10 +8,12 @@ Supports three collaboration strategies:
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 import time
 from typing import Any, Dict, List, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from app.agents.base.types import AgentCapability
 from app.agents.collaboration.models import (
     AgentHandoff,
     AgentResult,
@@ -53,7 +55,7 @@ class CollaborationPipeline:
                 await self._run_consensus(task, agent_lookup)
 
             task.status = "completed"
-            task.completed_at = __import__("datetime").datetime.utcnow()
+            task.completed_at = datetime.now(timezone.utc)
 
         except Exception as e:
             logger.error(f"Collaboration failed: {e}")
@@ -98,17 +100,18 @@ class CollaborationPipeline:
             try:
                 from app.agents.base.models import AgentExecutionContext
 
+                org_id, uid = self._resolve_tenant(task)
                 context = AgentExecutionContext(
-                    task_id="00000000-0000-0000-0000-000000000000",
-                    capability=agent.metadata.capabilities[0].value if agent.metadata.capabilities else "general",
+                    task_id=str(uuid4()),
+                    capability=agent.metadata.capabilities[0] if agent.metadata.capabilities else AgentCapability.ORCHESTRATION,
                     payload={
                         "task_type": task.task_type,
                         "description": task.description,
                         "handoff": handoff.model_dump() if hasattr(handoff, "model_dump") else {},
                         "parameters": task.parameters,
                     },
-                    organization_id=1,
-                    user_id=1,
+                    organization_id=org_id,
+                    user_id=uid,
                     correlation_id=str(task.collaboration_id),
                     metadata={"collaboration_id": str(task.collaboration_id)},
                 )
@@ -168,16 +171,17 @@ class CollaborationPipeline:
             try:
                 from app.agents.base.models import AgentExecutionContext
 
+                org_id, uid = self._resolve_tenant(task)
                 context = AgentExecutionContext(
-                    task_id="00000000-0000-0000-0000-000000000000",
-                    capability=agent.metadata.capabilities[0].value if agent.metadata.capabilities else "general",
+                    task_id=str(uuid4()),
+                    capability=agent.metadata.capabilities[0] if agent.metadata.capabilities else AgentCapability.ORCHESTRATION,
                     payload={
                         "task_type": task.task_type,
                         "description": task.description,
                         "parameters": task.parameters,
                     },
-                    organization_id=1,
-                    user_id=1,
+                    organization_id=org_id,
+                    user_id=uid,
                     correlation_id=str(task.collaboration_id),
                     metadata={"collaboration_id": str(task.collaboration_id)},
                 )
@@ -251,6 +255,23 @@ class CollaborationPipeline:
                 confidence=consensus_confidence,
                 summary=f"Consensus: {true_positives} TP / {false_positives} FP / {inconclusive} inconclusive",
             )
+
+    @staticmethod
+    def _resolve_tenant(task: CollaborativeTask) -> tuple[int, int]:
+        """Resolve validated (organization_id, user_id) from a collaborative task."""
+        org_id = (
+            task.organization_id
+            if task.organization_id is not None
+            else task.parameters.get("organization_id")
+        )
+        if org_id is None:
+            raise ValueError("organization_id is required on CollaborativeTask")
+        uid = (
+            task.user_id
+            if task.user_id is not None
+            else task.parameters.get("user_id", 0)
+        )
+        return int(org_id), int(uid or 0)
 
     @staticmethod
     def _merge_handoff(

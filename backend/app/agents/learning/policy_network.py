@@ -131,9 +131,12 @@ class PolicyNetwork(nn.Module):
             next_logits, next_values = self.forward(next_states)
             value_targets = rewards + gamma * next_values.squeeze(-1) * (1 - dones)
 
-        # Compute advantages
+        # Compute advantages (guard single-sample variance NaN)
         advantages = value_targets - values.squeeze(-1)
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+        if advantages.numel() > 1:
+            advantages = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
+        else:
+            advantages = advantages - advantages.mean()
 
         # Policy loss (gradient ascent on expected return)
         policy_loss = -(action_log_probs * advantages).mean()
@@ -162,4 +165,4 @@ class PolicyNetwork(nn.Module):
 
     def load(self, path: str) -> None:
         """Load model weights from file."""
-        self.load_state_dict(torch.load(path))
+        self.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))

@@ -6,6 +6,7 @@ and can be torn down gracefully during shutdown.
 """
 
 import logging
+import time
 from typing import Optional
 
 import redis.asyncio as aioredis
@@ -15,15 +16,26 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 _client: Optional[aioredis.Redis] = None
+_unavailable_until: float = 0.0
 
 
-async def get_redis_client() -> aioredis.Redis:
-    """Return the shared async Redis client, creating it if needed.
+def mark_redis_unavailable(cooldown_seconds: float = 30.0) -> None:
+    """Open a short circuit-breaker after a Redis connection/command failure."""
+    global _unavailable_until
+    _unavailable_until = time.monotonic() + cooldown_seconds
 
-    The client is configured from ``settings.REDIS_URL`` with a short
-    connection timeout so that failures surface quickly.
-    """
+
+def reset_redis_circuit() -> None:
+    """Reset the Redis availability circuit breaker."""
+    global _unavailable_until
+    _unavailable_until = 0.0
+
+
+async def get_redis_client() -> Optional[aioredis.Redis]:
+    """Return the shared async Redis client, or None if in failure cooldown."""
     global _client
+    if time.monotonic() < _unavailable_until:
+        return None
     if _client is None:
         logger.info("Creating async Redis connection")
         _client = aioredis.from_url(

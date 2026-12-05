@@ -11,7 +11,10 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi import status as http_status
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.rbac import RBACManager
 from app.schemas.browser import (
     BrowserActionRequest,
     BrowserActionResult,
@@ -19,7 +22,8 @@ from app.schemas.browser import (
     BrowserToolInfo,
     BrowserToolListResponse,
 )
-from app.dependencies.auth import get_current_user
+from app.dependencies import get_db, require_permission
+from app.dependencies.auth import AuthContext
 
 logger = logging.getLogger(__name__)
 
@@ -53,52 +57,56 @@ async def _get_browser_tool(name: str = "playwright"):
 
 @router.get("", response_model=BrowserToolListResponse)
 async def list_browser_tools(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("agents:view")),
 ) -> BrowserToolListResponse:
     """List browser automation tools with health status.
 
     Returns:
         BrowserToolListResponse with available tools
     """
-    from app.tools.registry.registry import ToolRegistry
+    try:
+        from app.tools.registry.registry import ToolRegistry
 
-    registry = await ToolRegistry.get_instance()
-    all_tools = await registry.list_tools()
+        registry = await ToolRegistry.get_instance()
+        all_tools = await registry.list_tools()
 
-    browser_tools = []
-    for meta in all_tools:
-        if meta.tool_type.value != "browser" if hasattr(meta.tool_type, "value") else str(meta.tool_type) != "browser":
-            continue
+        browser_tools = []
+        for meta in all_tools:
+            if meta.tool_type.value != "browser" if hasattr(meta.tool_type, "value") else str(meta.tool_type) != "browser":
+                continue
 
-        try:
-            tool = await registry.get_tool_by_name(meta.name)
-            health = await tool.health_check()
-        except Exception:
-            health = None
+            try:
+                tool = await registry.get_tool_by_name(meta.name)
+                health = await tool.health_check()
+            except Exception:
+                health = None
 
-        browser_tools.append(
-            BrowserToolInfo(
-                name=meta.name,
-                version=meta.version,
-                enabled=meta.enabled,
-                supported_actions=meta.supported_actions,
-                healthy=health.healthy if health else False,
-                status=meta.enabled and "ready" or "disabled",
-                config_message=health.message if health else "",
-                tags=meta.tags,
+            browser_tools.append(
+                BrowserToolInfo(
+                    name=meta.name,
+                    version=meta.version,
+                    enabled=meta.enabled,
+                    supported_actions=meta.supported_actions,
+                    healthy=health.healthy if health else False,
+                    status=meta.enabled and "ready" or "disabled",
+                    config_message=health.message if health else "",
+                    tags=meta.tags,
+                )
             )
-        )
 
-    return BrowserToolListResponse(
-        tools=browser_tools,
-        total=len(browser_tools),
-    )
+        return BrowserToolListResponse(
+            tools=browser_tools,
+            total=len(browser_tools),
+        )
+    except Exception as e:
+        logger.warning(f"Browser tool list unavailable: {e}")
+        return BrowserToolListResponse(tools=[], total=0)
 
 
 @router.get("/{name}/health", response_model=BrowserHealthResponse)
 async def browser_health(
     name: str,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("agents:view")),
 ) -> BrowserHealthResponse:
     """Get detailed health check for a browser tool.
 
@@ -125,7 +133,8 @@ async def browser_health(
 async def execute_browser_action(
     name: str,
     request: BrowserActionRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("agents:execute")),
+    db: AsyncSession = Depends(get_db),
 ) -> BrowserActionResult:
     """Execute a browser automation action.
 
@@ -138,13 +147,30 @@ async def execute_browser_action(
     """
     from app.tools.base.models import ToolExecutionRequest
 
+    if request.action == "execute_js":
+        if not settings.UNSAFE_FEATURES_ENABLED:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN,
+                detail="execute_js is disabled until UNSAFE_FEATURES_ENABLED is true.",
+            )
+        if not ctx.is_superuser:
+            rbac = RBACManager()
+            is_admin = await rbac.check_role(
+                int(ctx.user_id), "Organization Admin", db, org_id=int(ctx.organization_id)
+            )
+            if not is_admin:
+                raise HTTPException(
+                    status_code=http_status.HTTP_403_FORBIDDEN,
+                    detail="Organization Admin privileges are required to run execute_js.",
+                )
+
     tool = await _get_browser_tool(name)
 
     exec_request = ToolExecutionRequest(
         tool_name=name,
         action=request.action,
         parameters=request.parameters,
-        user_id=current_user.get("sub"),
+        user_id=str(ctx.user_id),
     )
 
     result = await tool.execute(exec_request)

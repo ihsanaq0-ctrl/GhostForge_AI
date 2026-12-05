@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GhostForge AI — Documentation</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --bg-panel: #fdfcf9;
+    --bg-code: #efece4;
+    --ink: #2f343c;
+    --ink-soft: #4a515c;
+    --ink-mute: #7a7f88;
+    --steel: #3b6ea5;
+    --steel-dark: #2f587f;
+    --slate: #4a5568;
+    --warmgray: #8a8477;
+    --line: #e3ded2;
+    --line-strong: #d4cec0;
+    --green: #4a7c59;
+    --red: #a5523f;
+    --amber: #9a7137;
+    --teal: #3f7d7d;
+    --sidebar-w: 272px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 20px; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    color: var(--ink);
+    background: var(--bg);
+    font-size: 15px;
+    line-height: 1.62;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4, h5 {
+    font-family: Georgia, Cambria, "Times New Roman", serif;
+    color: #262a31;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 0 0 0.5em 0;
+    line-height: 1.22;
+  }
+  h1 { font-size: 30px; }
+  h2 { font-size: 23px; margin-top: 0; }
+  h3 { font-size: 17px; color: #333840; }
+  h4 { font-size: 15px; }
+  code, pre, .mono {
+    font-family: "SF Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", Menlo, monospace;
+  }
+  code {
+    background: var(--bg-code);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 0.1em 0.35em;
+    font-size: 0.86em;
+    color: #3c4450;
+  }
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #3a4150;
+  }
+  pre code { background: none; border: none; padding: 0; }
+  a { color: var(--steel); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .layout { display: flex; max-width: 1180px; margin: 0 auto; }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar {
+    width: var(--sidebar-w);
+    flex: 0 0 var(--sidebar-w);
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 26px 18px 40px 20px;
+    border-right: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .brand { font-family: Georgia, serif; font-size: 19px; font-weight: 700; color: #22262d; margin-bottom: 2px; }
+  .brand .sub { font-size: 11.5px; color: var(--ink-mute); font-family: -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.06em; text-transform: uppercase; margin-top: 2px; }
+  .side-search { margin: 18px 0 14px; }
+  .side-search input {
+    width: 100%; padding: 7px 10px; font-size: 12.5px;
+    border: 1px solid var(--line-strong); border-radius: 4px;
+    background: var(--bg-panel); color: var(--ink);
+  }
+  .side-search input:focus { outline: none; border-color: var(--steel); }
+  .nav ul { list-style: none; margin: 0; padding: 0; }
+  .nav li { margin: 0; }
+  .nav a {
+    display: block; padding: 5px 8px; font-size: 13px; color: var(--ink-soft);
+    border-left: 2px solid transparent; border-radius: 0 3px 3px 0;
+  }
+  .nav a:hover { background: #ece9e1; text-decoration: none; }
+  .nav a.active { color: var(--steel-dark); border-left-color: var(--steel); background: #e9e7e0; font-weight: 600; }
+  .nav .group { margin-top: 16px; }
+  .nav .group-title {
+    font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.09em;
+    color: var(--warmgray); margin: 0 0 4px 8px; font-weight: 700;
+  }
+  .nav .tag-list a { padding: 2.5px 8px; font-size: 12px; color: var(--ink-mute); }
+  .nav .tag-list a:hover { color: var(--steel-dark); }
+
+  /* ---------- Main ---------- */
+  .content { flex: 1 1 auto; min-width: 0; padding: 40px 46px 120px 46px; }
+  .doc-header { border-bottom: 1px solid var(--line); padding-bottom: 20px; margin-bottom: 34px; }
+  .doc-header h1 { font-size: 34px; margin-bottom: 6px; }
+  .doc-header .lede { color: var(--ink-soft); font-size: 15.5px; max-width: 70ch; }
+  .badges { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 10px;
+    border: 1px solid var(--line-strong); color: var(--ink-soft); background: var(--bg-panel);
+  }
+
+  section.doc-section { margin-bottom: 58px; scroll-margin-top: 18px; }
+  .section-rule { border: 0; border-top: 1px solid var(--line); margin: 0 0 30px 0; }
+  .callout {
+    border-left: 3px solid var(--steel); background: #eef2f6;
+    padding: 10px 14px; border-radius: 0 4px 4px 0; font-size: 13.5px; color: #3d4a5a;
+    margin: 14px 0;
+  }
+  .callout.warn { border-left-color: var(--amber); background: #f5f0e4; color: #5d4c26; }
+  .callout.safe { border-left-color: var(--green); background: #edf3ee; color: #33523c; }
+
+  table { border-collapse: collapse; width: 100%; margin: 14px 0 22px; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-family: Georgia, serif; font-size: 12.5px; color: #3a4048; border-bottom: 2px solid var(--line-strong); letter-spacing: 0.02em; }
+  tr:hover td { background: #f3f0ea; }
+  td code, th code { font-size: 12px; }
+
+  .steps { counter-reset: step; list-style: none; padding: 0; margin: 16px 0; }
+  .steps li { position: relative; padding: 0 0 18px 40px; counter-increment: step; }
+  .steps li::before {
+    content: counter(step);
+    position: absolute; left: 0; top: -1px; width: 26px; height: 26px;
+    border: 1px solid var(--steel); border-radius: 50%; color: var(--steel-dark);
+    display: flex; align-items: center; justify-content: center;
+    font-family: Georgia, serif; font-size: 13px; font-weight: 700;
+  }
+  .steps li:not(:last-child)::after {
+    content: ""; position: absolute; left: 12.5px; top: 28px; bottom: 0; width: 1px; background: var(--line-strong);
+  }
+
+  /* ---------- Endpoint cards ---------- */
+  .api-toolbar { position: sticky; top: 0; background: var(--bg); padding: 10px 0 12px; z-index: 5; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .api-toolbar input {
+    width: 100%; padding: 9px 12px; font-size: 14px;
+    border: 1px solid var(--line-strong); border-radius: 5px;
+    background: var(--bg-panel); color: var(--ink);
+  }
+  .api-toolbar input:focus { outline: none; border-color: var(--steel); box-shadow: 0 0 0 2px rgba(59,110,165,0.12); }
+  .api-toolbar .hint { font-size: 11.5px; color: var(--ink-mute); margin-top: 5px; }
+  .api-toolbar .hint b { color: var(--steel-dark); }
+
+  .tag-block { margin-bottom: 34px; }
+  .tag-head { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .tag-head h3 { margin: 0; font-size: 18px; color: #2c3139; }
+  .tag-head .count { font-size: 11px; color: var(--ink-mute); }
+
+  .ep {
+    border: 1px solid var(--line); border-radius: 6px; background: var(--bg-panel);
+    margin: 10px 0; overflow: hidden;
+  }
+  .ep-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }
+  .ep-head:hover { background: #f3f0ea; }
+  .method {
+    font-family: "SF Mono", Consolas, monospace; font-size: 11px; font-weight: 700;
+    padding: 2px 8px; border-radius: 4px; color: #fff; min-width: 58px; text-align: center; letter-spacing: 0.04em;
+  }
+  .m-GET { background: var(--steel); }
+  .m-POST { background: var(--green); }
+  .m-PUT { background: var(--amber); }
+  .m-PATCH { background: var(--teal); }
+  .m-DELETE { background: var(--red); }
+  .m-WS { background: var(--slate); }
+  .ep-path { font-family: "SF Mono", Consolas, monospace; font-size: 13px; color: #2c3139; font-weight: 600; flex: 1 1 auto; word-break: break-all; }
+  .ep-auth { font-size: 11px; color: var(--ink-mute); white-space: nowrap; }
+  .ep-auth.locked { color: var(--amber); }
+  .ep-summary { font-size: 12.5px; color: var(--ink-mute); margin: 0 0 10px 14px; padding-right: 12px; }
+  .ep-body { display: none; padding: 0 14px 14px 14px; border-top: 1px dashed var(--line); }
+  .ep.open .ep-body { display: block; }
+  .ep.open .ep-head { border-bottom: 1px solid var(--line); }
+  .ep-field { margin: 10px 0 0; }
+  .ep-field .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--warmgray); font-weight: 700; display: block; margin-bottom: 3px; }
+  .ep-field pre { margin: 0; }
+  .chev { margin-left: auto; color: var(--ink-mute); font-size: 12px; transition: transform .15s ease; }
+  .ep.open .chev { transform: rotate(90deg); }
+
+  .no-results { padding: 40px; text-align: center; color: var(--ink-mute); font-family: Georgia, serif; font-size: 16px; }
+  .clear-btn { font-size: 12px; color: var(--steel); cursor: pointer; margin-left: 8px; }
+
+  .footer { margin-top: 60px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-mute); }
+  .footer code { font-size: 11px; }
+
+  @media (max-width: 900px) {
+    .layout { display: block; }
+    .sidebar { position: static; width: auto; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
+    .content { padding: 24px 20px 80px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">GhostForge AI
+      <div class="sub">Documentation &middot; v1.0.0</div>
+    </div>
+    <div class="side-search">
+      <input id="nav-search" type="search" placeholder="Search endpoints…" aria-label="Search">
+    </div>
+    <nav class="nav">
+      <ul>
+        <li><a href="#getting-started" data-nav>Getting Started</a></li>
+        <li><a href="#core-concepts" data-nav>Core Concepts</a></li>
+        <li><a href="#api-reference" data-nav>API Reference</a></li>
+        <li><a href="#configuration" data-nav>Configuration</a></li>
+        <li><a href="#deployment" data-nav>Deployment</a></li>
+        <li><a href="#security" data-nav>Security</a></li>
+        <li class="group"><div class="group-title">API Tags</div>
+          <div class="tag-list" id="tag-nav"></div>
+        </li>
+      </ul>
+    </nav>
+  </aside>
+
+  <main class="content">
+    <div class="doc-header">
+      <h1>GhostForge AI Documentation</h1>
+      <p class="lede">Enterprise-grade autonomous purple-team AI cybersecurity operations platform. Combines defensive security operations, controlled adversary simulation, DFIR automation, threat hunting, multi-agent AI orchestration, and memory systems behind a secure, auditable, human-governed API.</p>
+      <div class="badges">
+        <span class="badge">Python 3.11+</span>
+        <span class="badge">FastAPI</span>
+        <span class="badge">Next.js 14</span>
+        <span class="badge">PostgreSQL</span>
+        <span class="badge">Redis</span>
+        <span class="badge">Qdrant</span>
+        <span class="badge">API v1</span>
+      </div>
+    </div>
+
+    <!-- ===================== GETTING STARTED ===================== -->
+    <section class="doc-section" id="getting-started">
+      <h2>1. Getting Started</h2>
+      <hr class="section-rule">
+      <p>GhostForge AI is not a hacking framework, exploit kit, malware platform, or autonomous offensive tool. It is designed for authorized cybersecurity operations, security validation, SOC augmentation, and detection engineering. All dangerous actions require explicit human approval and are executed inside authorized boundaries.</p>
+
+      <h3>Prerequisites</h3>
+      <table>
+        <tr><th>Component</th><th>Requirement</th><th>Purpose</th></tr>
+        <tr><td>Python</td><td>3.11+ (3.12 recommended)</td><td>FastAPI backend runtime</td></tr>
+        <tr><td>Node.js</td><td>18+ (Next.js 14)</td><td>Frontend UI</td></tr>
+        <tr><td>Docker</td><td>20.10+ (with Compose v2)</td><td>Containerized tool sandbox + services</td></tr>
+        <tr><td>PostgreSQL</td><td>15+</td><td>Primary relational database</td></tr>
+        <tr><td>Redis</td><td>7+</td><td>Cache, queue, rate-limit, RBAC cache</td></tr>
+        <tr><td>Qdrant</td><td>1.7+</td><td>Vector database for embeddings</td></tr>
+        <tr><td>Ollama</td><td>optional</td><td>Local LLM provider (<code>MODEL_PROVIDER=local</code>)</td></tr>
+      </table>
+
+      <h3>Installation</h3>
+      <ol class="steps">
+        <li><b>Clone the repository.</b><pre><code>git clone &lt;repo-url&gt; ghostforge-ai
+cd ghostforge-ai</code></pre></li>
+        <li><b>Start infrastructure services.</b><pre><code>docker compose up -d postgres redis qdrant ollama</code></pre></li>
+        <li><b>Configure environment.</b> Copy <code>.env.example</code> to <code>.env</code> and set <code>DATABASE_URL</code>, <code>REDIS_URL</code>, <code>QDRANT_URL</code>, and a strong <code>SECRET_KEY</code> (≥ 32 chars).</li>
+        <li><b>Install backend dependencies.</b><pre><code>cd backend
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate       # macOS / Linux
+pip install -r requirements.txt</code></pre></li>
+        <li><b>Install frontend dependencies.</b><pre><code>cd ../frontend
+npm install</code></pre></li>
+      </ol>
+
+      <h3>First Run</h3>
+      <pre><code># Terminal 1 — backend (applies migrations automatically on startup)
+cd backend
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Terminal 2 — frontend
+cd frontend
+npm run dev -- -p 3000</code></pre>
+      <p>Open <a href="http://localhost:3000">http://localhost:3000</a> for the UI and <a href="http://localhost:8000/docs">http://localhost:8000/docs</a> for the interactive OpenAPI/Swagger UI. Verify health with:</p>
+      <pre><code>curl -s http://localhost:8000/api/v1/health</code></pre>
+      <div class="callout">On startup the backend applies pending database migrations, registers integration tools (Wazuh, Velociraptor, MISP, AbuseIPDB, OTX), red-team tools, local tools, and all agents, then initializes the knowledge graph, RAG system, and background scheduler. Degraded components are reported non-fatally in the startup log.</div>
+    </section>
+
+    <!-- ===================== CORE CONCEPTS ===================== -->
+    <section class="doc-section" id="core-concepts">
+      <h2>2. Core Concepts</h2>
+      <hr class="section-rule">
+
+      <h3>2.1 Architecture Overview</h3>
+      <p>GhostForge AI is a monorepo split into a <b>FastAPI backend</b> (asynchronous, API-first) and a <b>Next.js 14 frontend</b>. The backend exposes a versioned REST API under <code>/api/v1</code> plus a WebSocket channel for streaming chat. All state is persisted in PostgreSQL; Redis provides caching, rate limiting, queues, and RBAC permission caching; Qdrant stores vector embeddings for semantic memory retrieval.</p>
+      <table>
+        <tr><th>Layer</th><th>Technology</th></tr>
+        <tr><td>Backend API</td><td>FastAPI (async, <code>app.main:app</code>)</td></tr>
+        <tr><td>Frontend UI</td><td>Next.js 14</td></tr>
+        <tr><td>Database</td><td>PostgreSQL (asyncpg / SQLAlchemy)</td></tr>
+        <tr><td>Cache &amp; queue</td><td>Redis</td></tr>
+        <tr><td>Vector database</td><td>Qdrant</td></tr>
+        <tr><td>LLM provider</td><td>Ollama (local) or mock</td></tr>
+        <tr><td>Tool sandbox</td><td>Docker</td></tr>
+        <tr><td>Browser automation</td><td>Playwright</td></tr>
+        <tr><td>Observability</td><td>Prometheus (<code>/metrics</code>), Grafana</td></tr>
+      </table>
+      <p>The application lifecycle (<code>lifespan</code>) performs startup wiring: migrations → tool registration → agent registration → knowledge graph init → RAG init → scheduler start, then cleanly tears down each subsystem on shutdown.</p>
+
+      <h3>2.2 RBAC Model</h3>
+      <p>Access control is multi-tenant and role-based. A <b>User</b> belongs to one or more <b>Organizations</b> via <code>OrganizationMember</code>, each carrying a <b>Role</b> (bound through <code>OrganizationRole</code>) that grants a set of <b>Permissions</b>. Permissions are cached in Redis for 30 minutes and invalidated on role change. The <code>RBACManager</code> resolves a user&rsquo;s permissions per-organization; wildcards (<code>*:*</code>) denote superuser access. System roles include Super Admin, Organization Admin, SOC Manager, Security Analyst, DFIR Analyst, Red Team Operator, and Read Only (see <a href="#security">Security</a>).</p>
+
+      <h3>2.3 Agent System</h3>
+      <p>Agents are registered in the <code>AgentRegistry</code> singleton at startup and executed through a uniform <code>BaseAgent</code> contract (an <code>AgentExecutionContext</code> in, an <code>AgentResult</code> out). Blue-team agents include <code>soc</code>, <code>dfir</code>, <code>recon</code>, <code>threat_hunter</code>, and <code>chat_orchestrator</code>. Red-team agents include <code>red_team</code>, <code>phishing_simulation</code>, <code>c2</code>, <code>payload_generator</code>, and <code>purple_team</code>. Agents can be invoked directly or combined via a <code>CollaborationPipeline</code> supporting <b>chain</b>, <b>fan_out</b>, and <b>consensus</b> strategies.</p>
+
+      <h3>2.4 Orchestrator</h3>
+      <p>The <code>Orchestrator</code> plans, submits, tracks, and executes tasks. Tasks carry a <code>task_type</code>, priority, context, and organization scope. Each submission yields a <code>decision_id</code> (planning decision) plus a <code>task_id</code>. The orchestrator exposes status, result, cancel, stats, and health endpoints, and integrates with the outcome-learning experience store so historical performance can adjust future planning confidence.</p>
+
+      <h3>2.5 Knowledge Graph</h3>
+      <p>A <code>GraphStore</code> holds <b>entities</b> (nodes) and <b>relationships</b> (edges). A <code>GraphTraversalEngine</code> supports BFS, DFS, weighted BFS, shortest path, all paths, community detection, and key-path strategies. A <code>GraphRAGEnhancer</code> enriches semantic retrieval results with graph context. The store checkpoints to disk and reloads on startup.</p>
+
+      <h3>2.6 Vector Memory</h3>
+      <p>Three memory tiers exist: short-term conversation store, long-term <code>MemoryManager</code> records, and semantic embeddings via Qdrant. Memory records carry type, scope, retention policy, confidence, and importance scores. Retrieval combines structured search with vector similarity when Qdrant is enabled (<code>QDRANT_ENABLED=true</code>).</p>
+    </section>
+
+    <!-- ===================== API REFERENCE ===================== -->
+    <section class="doc-section" id="api-reference">
+      <h2>3. API Reference</h2>
+      <hr class="section-rule">
+      <p>All endpoints are served under the <code>/api/v1</code> prefix unless otherwise noted. Auth is via a <code>Bearer</code> JWT in the <code>Authorization</code> header. <b>Click any endpoint to expand its request/response schema and a curl example.</b></p>
+      <div class="callout safe">Endpoints marked <b>Public</b> require no token. Everything else requires a valid JWT (<code>Authorization: Bearer &lt;token&gt;</code>). WebSocket auth uses the <code>Sec-WebSocket-Protocol: auth,&lt;jwt&gt;</code> header.</div>
+
+      <div class="api-toolbar">
+        <input id="api-search" type="search" placeholder="Search by endpoint name, tag, path, or description…" aria-label="Search endpoints">
+        <div class="hint" id="search-hint">Showing <b id="shown-count">0</b> of <b id="total-count">0</b> endpoints. Match on <b>method</b>, <b>path</b>, <b>tag</b>, or <b>description</b>.</div>
+      </div>
+      <div id="api-root"></div>
+      <div class="no-results" id="no-results" style="display:none;">No endpoints match your query.</div>
+    </section>
+
+    <!-- ===================== CONFIGURATION ===================== -->
+    <section class="doc-section" id="configuration">
+      <h2>4. Configuration</h2>
+      <hr class="section-rule">
+      <p>All settings are loaded from environment variables (and an optional <code>.env</code> file) through Pydantic <code>BaseSettings</code>. Variable names are case-sensitive.</p>
+
+      <h3>4.1 Application</h3>
+      <table id="cfg-app"></table>
+      <h3>4.2 Database &amp; Cache</h3>
+      <table id="cfg-db"></table>
+      <h3>4.3 Security</h3>
+      <table id="cfg-sec"></table>
+      <h3>4.4 External Integrations</h3>
+      <table id="cfg-int"></table>
+      <h3>4.5 Notifications</h3>
+      <table id="cfg-notif"></table>
+      <h3>4.6 Browser Automation</h3>
+      <table id="cfg-browser"></table>
+      <h3>4.7 AI / Model &amp; Memory</h3>
+      <table id="cfg-ai"></table>
+      <h3>4.8 Logging</h3>
+      <table id="cfg-log"></table>
+
+      <div class="callout warn"><b>SECRET_KEY</b> is validated at startup: in <code>staging</code>/<code>production</code> it must be ≥ 32 characters and not a known-default value, otherwise the app refuses to start. In local/development a random key is generated automatically (with a warning to never deploy with it).</div>
+    </section>
+
+    <!-- ===================== DEPLOYMENT ===================== -->
+    <section class="doc-section" id="deployment">
+      <h2>5. Deployment</h2>
+      <hr class="section-rule">
+
+      <h3>5.1 Docker Compose</h3>
+      <p>The repository ships a <code>docker-compose.yml</code> defining the full stack: <code>postgres</code>, <code>redis</code>, <code>qdrant</code>, <code>nginx</code>, <code>ollama</code>, <code>backend</code>, and <code>frontend</code>.</p>
+      <pre><code>cp .env.example .env        # populate POSTGRES_*, SECRET_KEY, etc.
+docker compose up -d --build</code></pre>
+      <table>
+        <tr><th>Service</th><th>Port</th><th>Notes</th></tr>
+        <tr><td>nginx</td><td>80 / 443</td><td>TLS termination + reverse proxy</td></tr>
+        <tr><td>backend</td><td>8000</td><td><code>uvicorn app.main:app --workers 4</code></td></tr>
+        <tr><td>frontend</td><td>3000</td><td><code>npm run dev</code> (development)</td></tr>
+        <tr><td>postgres</td><td>5432</td><td>data volume <code>postgres_data</code></td></tr>
+        <tr><td>redis</td><td>6379</td><td>AOF persistence enabled</td></tr>
+        <tr><td>qdrant</td><td>6333 / 6334</td><td>vector storage</td></tr>
+        <tr><td>ollama</td><td>11434</td><td>local LLM</td></tr>
+      </table>
+      <p>The backend depends on healthy postgres/redis/qdrant before starting and runs a <code>curl /health</code> healthcheck.</p>
+
+      <h3>5.2 Production Considerations</h3>
+      <ul>
+        <li>Set <code>ENVIRONMENT=production</code> (or <code>staging</code>) and a strong <code>SECRET_KEY</code>.</li>
+        <li>Restrict <code>ALLOWED_HOSTS</code> and <code>CORS_ORIGINS</code> to real domains.</li>
+        <li>Use <code>MODEL_PROVIDER</code> appropriately; keep <code>OLLAMA_ALLOW_AUTO_INSTALL=false</code>.</li>
+        <li>Run the frontend with <code>next build && next start</code> rather than dev mode.</li>
+        <li>Pin <code>TOOL_EXECUTION_MODE=docker</code>, <code>HIGH_RISK_ACTIONS_REQUIRE_APPROVAL=true</code>, and <code>DEFAULT_TOOL_NETWORK_POLICY=deny_external</code>.</li>
+        <li>Front the stack with TLS; the built-in middleware force-redirects HTTP→HTTPS outside <code>local</code>/<code>development</code>/<code>test</code>.</li>
+      </ul>
+
+      <h3>5.3 SSL Setup</h3>
+      <p>The Compose nginx service mounts <code>infra/nginx/default.conf</code> and self-signed dev certificates from <code>infra/certs/</code>. For production, replace these with certificates from a real CA (e.g., Let&rsquo;s Encrypt) and ensure the <code>x-forwarded-proto</code> header is set by your reverse proxy so the backend&rsquo;s HTTPS redirect and rate limiting behave correctly.</p>
+    </section>
+
+    <!-- ===================== SECURITY ===================== -->
+    <section class="doc-section" id="security">
+      <h2>6. Security</h2>
+      <hr class="section-rule">
+
+      <h3>6.1 Authentication Flow</h3>
+      <ol class="steps">
+        <li>Register via <code>POST /api/v1/auth/register</code> or log in via <code>POST /api/v1/auth/login</code>.</li>
+        <li>A successful login returns a JWT <b>token pair</b> (<code>access_token</code> + <code>refresh_token</code>). Access tokens expire after <code>ACCESS_TOKEN_EXPIRE_MINUTES</code> (default 30).</li>
+        <li>Refresh with <code>POST /api/v1/auth/refresh</code> — this rotates the pair and blacklists the old refresh token.</li>
+        <li>Logout via <code>POST /api/v1/auth/logout</code> blacklists the access token by JTI.</li>
+      </ol>
+
+      <h3>6.2 Multi-Factor Authentication (MFA)</h3>
+      <p>Time-based one-time password (TOTP) MFA is available:</p>
+      <ul>
+        <li><code>POST /api/v1/auth/mfa/setup</code> — generate a TOTP secret and provisioning URI (QR).</li>
+        <li><code>POST /api/v1/auth/mfa/verify</code> — confirm a 6-digit code to enable MFA.</li>
+        <li><code>POST /api/v1/auth/mfa/disable</code> — disable MFA (requires current code).</li>
+        <li><code>POST /api/v1/auth/mfa/challenge</code> — complete login when <code>mfa_required</code> is returned.</li>
+      </ul>
+
+      <h3>6.3 RBAC Permissions Table</h3>
+      <table>
+        <tr><th>System Role</th><th>Permissions</th></tr>
+        <tr><td><b>Super Admin</b></td><td><code>*:*</code> (all)</td></tr>
+        <tr><td><b>Organization Admin</b></td><td><code>organizations:manage</code>, <code>users:invite</code>, <code>users:manage</code>, <code>teams:manage</code>, <code>projects:manage</code>, <code>roles:manage</code>, <code>audit:view</code></td></tr>
+        <tr><td><b>SOC Manager</b></td><td><code>alerts:read</code>, <code>alerts:triage</code>, <code>incidents:create</code>, <code>incidents:manage</code>, <code>agents:view</code>, <code>reports:create</code></td></tr>
+        <tr><td><b>Security Analyst</b></td><td><code>alerts:read</code>, <code>incidents:read</code>, <code>indicators:read</code>, <code>reports:view</code></td></tr>
+        <tr><td><b>DFIR Analyst</b></td><td><code>incidents:create</code>, <code>incidents:manage</code>, <code>forensics:execute</code>, <code>evidence:collect</code>, <code>reports:create</code></td></tr>
+        <tr><td><b>Red Team Operator</b></td><td><code>simulations:create</code>, <code>simulations:manage</code>, <code>reconnaissance:execute</code>, <code>attacks:execute</code>, <code>reports:create</code></td></tr>
+        <tr><td><b>Read Only</b></td><td><code>alerts:read</code>, <code>incidents:read</code>, <code>reports:view</code>, <code>audit:view</code></td></tr>
+      </table>
+      <p>Full permission registry includes <code>alerts:*</code>, <code>incidents:*</code>, <code>indicators:*</code>, <code>projects:*</code>, <code>organizations:*</code>, <code>users:*</code>, <code>teams:*</code>, <code>roles:*</code>, <code>audit:*</code>, <code>agents:*</code>, <code>reports:*</code>, <code>forensics:execute</code>, <code>evidence:collect</code>, <code>simulations:*</code>, <code>reconnaissance:execute</code>, and <code>attacks:execute</code>.</p>
+
+      <h3>6.4 API Key Management</h3>
+      <p>API keys are modeled in <code>app.models.apikey.APIKey</code> with scopes and expiry. The full key is returned only once at creation; afterwards only the <code>key_prefix</code> is exposed. Keys can be activated/deactivated via the update schema. Session management (list / revoke / revoke-all) is exposed under <code>/api/v1/auth/sessions</code>.</p>
+
+      <div class="callout warn"><b>Human-in-the-loop:</b> dangerous actions — exploitation, payload execution, credential attacks, network pivoting, destructive commands, production changes, out-of-scope scanning — must be explicitly classified, gated via the <b>Approvals</b> workflow, approved, logged, and executed only inside authorized boundaries.</div>
+    </section>
+
+    <div class="footer">
+      Generated from the GhostForge AI source tree. Backend: <code>app/main.py</code>, routes: <code>app/api/v1/routers.py</code>, settings: <code>app/core/config.py</code>, RBAC: <code>app/core/rbac.py</code>. API version <code>1.0.0</code>.
+    </div>
+  </main>
+</div>
+
+<script>
+/* =====================================================================
+   Endpoint data — mirrors the actual source routers. Keep in sync with
+   backend/app/api/v1/routers.py and each endpoint module.
+   ===================================================================== */
+var ENDPOINTS = [
+  /* ---- Health ---- */
+  {m:"GET",  p:"/api/v1/health", tag:"health", s:"Comprehensive health check: database, Redis, and Qdrant connectivity.", auth:"Public",
+   req:null, res:`{
+  "status": "healthy" | "unhealthy",
+  "version": "1.0.0",
+  "timestamp": "ISO-8601",
+  "services": { "database": {...}, "redis": {...}, "qdrant": {...} }
+}`,
+   curl:`curl -s http://localhost:8000/api/v1/health`},
+  {m:"GET",  p:"/api/v1/health/liveness", tag:"health", s:"Kubernetes liveness probe — 200 if the app is running.", auth:"Public",
+   req:null, res:`{ "status": "alive", "timestamp": "ISO-8601" }`,
+   curl:`curl -s http://localhost:8000/api/v1/health/liveness`},
+  {m:"GET",  p:"/api/v1/health/readiness", tag:"health", s:"Kubernetes readiness probe — 200 only if all dependencies are ready.", auth:"Public",
+   req:null, res:`{ "status": "ready", "timestamp": "ISO-8601" }  (503 if not ready)`,
+   curl:`curl -s http://localhost:8000/api/v1/health/readiness`},
+
+  /* ---- Status ---- */
+  {m:"GET",  p:"/api/v1/status", tag:"status", s:"API v1 status and metadata (name, version, environment).", auth:"Public",
+   req:null, res:`{ "name", "version", "environment", "api_version": "v1", "timestamp", "endpoints": {...} }`,
+   curl:`curl -s http://localhost:8000/api/v1/status`},
+  {m:"GET",  p:"/api/v1/status/info", tag:"status", s:"Detailed API info: application, database, cache, vector DB.", auth:"Public",
+   req:null, res:`{ "application": {...}, "api": {...}, "database": {...}, "cache": {...}, "vector_db": {...} }`,
+   curl:`curl -s http://localhost:8000/api/v1/status/info`},
+  {m:"GET",  p:"/api/v1/status/version", tag:"status", s:"API and app version numbers.", auth:"Public",
+   req:null, res:`{ "api_version": "v1", "app_version": "1.0.0", "environment": "..." }`,
+   curl:`curl -s http://localhost:8000/api/v1/status/version`},
+
+  /* ---- Monitoring (root) ---- */
+  {m:"GET",  p:"/metrics", tag:"monitoring", s:"Prometheus text-format metrics (requests, errors, latency, tools, agent tasks). Rate-limited 30/min.", auth:"Public",
+   req:null, res:`text/plain Prometheus exposition format`,
+   curl:`curl -s http://localhost:8000/metrics`},
+  {m:"GET",  p:"/health", tag:"monitoring", s:"Root health — startup component health summary (healthy/degraded/starting).", auth:"Public",
+   req:null, res:`{ "status", "version", "timestamp", "healthy_components", "total_components", "components": {...} }`,
+   curl:`curl -s http://localhost:8000/health`},
+
+  /* ---- Auth ---- */
+  {m:"POST", p:"/api/v1/auth/register", tag:"auth", s:"Register a new user. Rate-limited 3/min per IP.", auth:"Public",
+   req:`{ "email": "user@example.com", "username": "analyst1", "full_name": "Jane Doe", "password": "supersecret" }`,
+   res:`UserResponse { id, email, username, full_name, is_active, is_verified, is_superuser, mfa_enabled, created_at, updated_at }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/register -H "Content-Type: application/json" -d '{"email":"user@example.com","username":"analyst1","full_name":"Jane Doe","password":"supersecret"}'`},
+  {m:"POST", p:"/api/v1/auth/login", tag:"auth", s:"Authenticate and return a JWT token pair (or mfa_required). Rate-limited 10/min.", auth:"Public",
+   req:`{ "email": "user@example.com", "password": "supersecret" }`,
+   res:`TokenPair { access_token, refresh_token, token_type: "bearer" }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/login -H "Content-Type: application/json" -d '{"email":"user@example.com","password":"supersecret"}'`},
+  {m:"POST", p:"/api/v1/auth/refresh", tag:"auth", s:"Rotate tokens; the old refresh token is blacklisted. Rate-limited 10/min.", auth:"Public",
+   req:`{ "refresh_token": "<refresh-token>" }`,
+   res:`TokenPair { access_token, refresh_token, token_type }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/refresh -H "Content-Type: application/json" -d '{"refresh_token":"REFRESH"}'`},
+  {m:"GET",  p:"/api/v1/auth/me", tag:"auth", s:"Current user info from the JWT.", auth:"Bearer",
+   req:null, res:`CurrentUserResponse { id, email, username, full_name, is_active, is_verified, is_superuser, mfa_enabled }`,
+   curl:`curl -s http://localhost:8000/api/v1/auth/me -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/auth/logout", tag:"auth", s:"Revoke the current access token (blacklist by JTI). Returns 204.", auth:"Bearer",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/logout -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/auth/mfa/setup", tag:"auth", s:"Generate TOTP secret + provisioning URI for MFA setup. Rate-limited 5/min.", auth:"Bearer",
+   req:null, res:`MFASetupResponse { secret, qr_code_url }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/mfa/setup -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/auth/mfa/verify", tag:"auth", s:"Verify a 6-digit TOTP code and enable MFA. Rate-limited 10/min.", auth:"Bearer",
+   req:`{ "code": "123456" }`,
+   res:`{ "status": "enabled", "message": "MFA is now active" }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/mfa/verify -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"code":"123456"}'`},
+  {m:"POST", p:"/api/v1/auth/mfa/disable", tag:"auth", s:"Disable MFA (requires current TOTP code). Rate-limited 5/min.", auth:"Bearer",
+   req:`{ "code": "123456" }`,
+   res:`{ "status": "disabled", "message": "MFA is now disabled" }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/mfa/disable -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"code":"123456"}'`},
+  {m:"POST", p:"/api/v1/auth/mfa/challenge", tag:"auth", s:"Complete MFA login (after login returns mfa_required). Rate-limited 10/min.", auth:"Public",
+   req:`{ "email": "user@example.com", "code": "123456", "password": "supersecret" }`,
+   res:`{ access_token, refresh_token, token_type }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/mfa/challenge -H "Content-Type: application/json" -d '{"email":"user@example.com","code":"123456","password":"supersecret"}'`},
+  {m:"POST", p:"/api/v1/auth/password-reset/request", tag:"auth", s:"Request a password-reset link (no email enumeration). Rate-limited 3/hour.", auth:"Public",
+   req:`{ "email": "user@example.com" }`,
+   res:`{ "message": "..." }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/password-reset/request -H "Content-Type: application/json" -d '{"email":"user@example.com"}'`},
+  {m:"POST", p:"/api/v1/auth/password-reset/confirm", tag:"auth", s:"Confirm a reset with token + new password. Rate-limited 5/min.", auth:"Public",
+   req:`{ "token": "<reset-token>", "new_password": "newpassword" }`,
+   res:`{ "message": "Password has been reset successfully" }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/password-reset/confirm -H "Content-Type: application/json" -d '{"token":"TOKEN","new_password":"newpassword"}'`},
+  {m:"GET",  p:"/api/v1/auth/me/permissions", tag:"auth", s:"Current user's permissions across all organizations.", auth:"Bearer",
+   req:null, res:`{ user_id, is_superuser, organizations: [ { organization_id, organization_role, permissions: [...] } ] }`,
+   curl:`curl -s http://localhost:8000/api/v1/auth/me/permissions -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Admin (sessions) ---- */
+  {m:"GET",  p:"/api/v1/auth/sessions", tag:"admin", s:"List active sessions (own, or all users if superuser).", auth:"Bearer",
+   req:`?user_id=&limit=50&offset=0`,
+   res:`{ sessions: [ { id, user_id, ip_address, user_agent, created_at, status } ], total, limit, offset }`,
+   curl:`curl -s "http://localhost:8000/api/v1/auth/sessions?limit=50" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/auth/sessions/revoke", tag:"admin", s:"Revoke a specific session by audit-log ID (own or superuser).", auth:"Bearer",
+   req:`?session_id=<int>`,
+   res:`{ "status": "revoked", "message": "..." }`,
+   curl:`curl -s -X POST "http://localhost:8000/api/v1/auth/sessions/revoke?session_id=1" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/auth/sessions/revoke-all", tag:"admin", s:"Revoke all sessions for the current user (force logout everywhere).", auth:"Bearer",
+   req:null, res:`{ "status": "revoked", "message": "N session(s) revoked" }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/auth/sessions/revoke-all -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Alerts ---- */
+  {m:"POST", p:"/api/v1/alerts/ingest", tag:"alerts", s:"Bulk ingest alerts (dedup, enrichment, MITRE ATT&CK mapping). Returns 202.", auth:"Bearer",
+   req:`{ "alerts": [ { ...alert object... } ] }`,
+   res:`AlertIngestResponse { ingestion_id, ingested, duplicates, enriched, failed }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/alerts/ingest -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"alerts":[{"title":"Suspicious login","severity":"high","source":"wazuh"}]}'`},
+  {m:"GET",  p:"/api/v1/alerts", tag:"alerts", s:"List alerts with filtering + pagination.", auth:"Bearer",
+   req:`?severity=&source=&status=&assigned_to=&page=1&limit=50`,
+   res:`AlertListPaginatedResponse { alerts: [...], total, page, limit, pages }`,
+   curl:`curl -s "http://localhost:8000/api/v1/alerts?severity=high&page=1&limit=50" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/alerts/{alert_id}", tag:"alerts", s:"Full alert details incl. notes and MITRE mappings.", auth:"Bearer",
+   req:null, res:`AlertDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/alerts/42 -H "Authorization: Bearer $TOKEN"`},
+  {m:"PATCH", p:"/api/v1/alerts/{alert_id}", tag:"alerts", s:"Update alert status (new → investigating/dismissed/escalated …).", auth:"Bearer",
+   req:`{ "status": "investigating" }`,
+   res:`AlertDetailResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/alerts/42 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"status":"investigating"}'`},
+  {m:"POST", p:"/api/v1/alerts/{alert_id}/false-positive", tag:"alerts", s:"Mark alert as false positive (stores feedback for ML).", auth:"Bearer",
+   req:`{ "reason": "Known scanner noise", "feedback": "..." }`,
+   res:`AlertDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/alerts/42/false-positive -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"reason":"Noise"}'`},
+  {m:"GET",  p:"/api/v1/alerts/stats/overview", tag:"alerts", s:"Alert statistics (total, by severity, by status). Cached 60s.", auth:"Bearer",
+   req:null, res:`AlertStatsResponse { total, by_severity: {...}, by_status: {...} }`,
+   curl:`curl -s http://localhost:8000/api/v1/alerts/stats/overview -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Cases ---- */
+  {m:"POST", p:"/api/v1/cases", tag:"cases", s:"Create an investigation case. Returns 201.", auth:"Bearer",
+   req:`{ "title", "description", "severity", "assigned_to", ... }`,
+   res:`CaseDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/cases -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title":"Ransomware investigation","severity":"critical"}'`},
+  {m:"GET",  p:"/api/v1/cases", tag:"cases", s:"List cases with filtering + pagination.", auth:"Bearer",
+   req:`?status=&severity=&assigned_to=&created_by=&search=&page=1&limit=50`,
+   res:`CaseListPaginatedResponse { cases: [...], total, page, limit, pages }`,
+   curl:`curl -s "http://localhost:8000/api/v1/cases?status=investigating" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/cases/{case_id}", tag:"cases", s:"Full case details: alerts, notes, timeline, evidence.", auth:"Bearer",
+   req:null, res:`CaseDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/cases/7 -H "Authorization: Bearer $TOKEN"`},
+  {m:"PATCH", p:"/api/v1/cases/{case_id}", tag:"cases", s:"Update case status (new → investigating/contained/resolved …).", auth:"Bearer",
+   req:`{ "status": "contained" }`,
+   res:`CaseDetailResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/cases/7 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"status":"contained"}'`},
+  {m:"POST", p:"/api/v1/cases/{case_id}/alerts", tag:"cases", s:"Link an alert to a case.", auth:"Bearer",
+   req:`{ "alert_id": 42, "link_reason": "..." }`,
+   res:`CaseAlertResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/cases/7/alerts -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"alert_id":42}'`},
+  {m:"POST", p:"/api/v1/cases/{case_id}/notes", tag:"cases", s:"Add an investigation note. Returns 201.", auth:"Bearer",
+   req:`{ "content": "...", "note_type": "...", "is_internal": false }`,
+   res:`CaseNoteResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/cases/7/notes -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"content":"Initial triage note"}'`},
+  {m:"GET",  p:"/api/v1/cases/{case_id}/timeline", tag:"cases", s:"Activity timeline for a case.", auth:"Bearer",
+   req:`?page=1&limit=50`,
+   res:`TimelinePaginatedResponse { entries: [...], total, page, limit, pages }`,
+   curl:`curl -s "http://localhost:8000/api/v1/cases/7/timeline" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/cases/{case_id}/evidence", tag:"cases", s:"Register evidence on a case. Returns 201.", auth:"Bearer",
+   req:`{ ...evidence data... }`,
+   res:`CaseEvidenceResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/cases/7/evidence -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"disk.img","type":"forensic_image"}'`},
+  {m:"GET",  p:"/api/v1/cases/stats/overview", tag:"cases", s:"Case statistics overview. Cached 60s.", auth:"Bearer",
+   req:null, res:`CaseStatsResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/cases/stats/overview -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- IOCs ---- */
+  {m:"POST", p:"/api/v1/iocs/ingest", tag:"iocs", s:"Bulk ingest IOCs with dedup. Returns 202.", auth:"Bearer",
+   req:`{ "iocs": [ { "ioc_value", "ioc_type", ... } ] }`,
+   res:`IOCIngestResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/iocs/ingest -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"iocs":[{"ioc_value":"185.220.101.1","ioc_type":"ip"}]}'`},
+  {m:"GET",  p:"/api/v1/iocs", tag:"iocs", s:"List IOCs with filtering + pagination.", auth:"Bearer",
+   req:`?type=&severity=&status=&tlp_level=&threat_actor=&malware_family=&search=&page=1&limit=50`,
+   res:`IOCListPaginatedResponse { iocs: [...], total, page, limit, pages }`,
+   curl:`curl -s "http://localhost:8000/api/v1/iocs?type=ip&limit=50" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/iocs/lookup", tag:"iocs", s:"Look up an IOC by value.", auth:"Bearer",
+   req:`?value=<ioc-value>`,
+   res:`IOCDetailResponse (404 if not found)`,
+   curl:`curl -s "http://localhost:8000/api/v1/iocs/lookup?value=185.220.101.1" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/iocs/{ioc_id}", tag:"iocs", s:"Full IOC details with relationships.", auth:"Bearer",
+   req:null, res:`IOCDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/iocs/9 -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/iocs/{ioc_id}/enrich", tag:"iocs", s:"Enrich an IOC with external threat intelligence.", auth:"Bearer",
+   req:`{ "enrichment_source": "otx", "force": false }`,
+   res:`IOCDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/iocs/9/enrich -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"enrichment_source":"otx"}'`},
+  {m:"POST", p:"/api/v1/iocs/correlate", tag:"iocs", s:"Find IOCs correlated by shared attributes.", auth:"Bearer",
+   req:`{ "ioc_id": 9, "ioc_value": "...", "ioc_type": "ip", "relationship_types": [...], "min_confidence": 0.5 }`,
+   res:`IOCCorrelateResponse { source_ioc, related_iocs, relationships, total_related }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/iocs/correlate -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"ioc_id":9}'`},
+  {m:"POST", p:"/api/v1/iocs/feed-subscribe", tag:"iocs", s:"Subscribe to an external threat feed. Returns 201.", auth:"Bearer",
+   req:`{ ...feed subscription data... }`,
+   res:`ThreatFeedResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/iocs/feed-subscribe -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"OTX","url":"https://otx.alienvault.com"}'`},
+  {m:"GET",  p:"/api/v1/iocs/stats/overview", tag:"iocs", s:"IOC statistics overview. Cached 60s.", auth:"Bearer",
+   req:null, res:`IOCStatsResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/iocs/stats/overview -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Approvals ---- */
+  {m:"POST", p:"/api/v1/approvals/request", tag:"approvals", s:"Request approval for a high-risk action. Returns 201.", auth:"Bearer",
+   req:`{ "title", "description", "action_type", "target_type", "target_id", "context_data", "risk_justification" }`,
+   res:`ApprovalDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/approvals/request -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"title":"Exploit module X","action_type":"exploitation","risk_justification":"Authorized pentest"}'`},
+  {m:"GET",  p:"/api/v1/approvals", tag:"approvals", s:"List approval requests with filtering.", auth:"Bearer",
+   req:`?status=&action_type=&requested_by=&page=1&limit=50`,
+   res:`ApprovalListPaginatedResponse { approvals: [...], total, page, limit, pages }`,
+   curl:`curl -s "http://localhost:8000/api/v1/approvals?status=pending" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/approvals/{request_id}", tag:"approvals", s:"Approval request details incl. votes.", auth:"Bearer",
+   req:null, res:`ApprovalDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/approvals/5 -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/approvals/{request_id}/approve", tag:"approvals", s:"Vote to approve a request.", auth:"Bearer",
+   req:`{ "reason": "..." }`,
+   res:`ApprovalDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/approvals/5/approve -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"reason":"Within ROE"}'`},
+  {m:"POST", p:"/api/v1/approvals/{request_id}/deny", tag:"approvals", s:"Vote to deny a request.", auth:"Bearer",
+   req:`{ "reason": "..." }`,
+   res:`ApprovalDetailResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/approvals/5/deny -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"reason":"Out of scope"}'`},
+  {m:"GET",  p:"/api/v1/approvals/stats/overview", tag:"approvals", s:"Approval workflow statistics.", auth:"Bearer",
+   req:null, res:`ApprovalStatsResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/approvals/stats/overview -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Memory ---- */
+  {m:"POST", p:"/api/v1/memory", tag:"memory", s:"Store a new memory record. Returns 201.", auth:"Bearer",
+   req:`{ "memory_type", "title", "scope", "retention_policy", "tags", "confidence", "importance_score", "organization_id", "raw_content", "structured_content", "summary", "key_facts" }`,
+   res:`MemoryResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/memory -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"memory_type":"incident","title":"Lat move pattern","scope":"organization","retention_policy":"permanent","raw_content":"..."}'`},
+  {m:"GET",  p:"/api/v1/memory/{memory_id}", tag:"memory", s:"Retrieve a memory by UUID.", auth:"Bearer",
+   req:null, res:`MemoryResponse (404 if not found)`,
+   curl:`curl -s http://localhost:8000/api/v1/memory/<uuid> -H "Authorization: Bearer $TOKEN"`},
+  {m:"DELETE", p:"/api/v1/memory/{memory_id}", tag:"memory", s:"Delete a memory (soft by default; hard_delete=true for permanent).", auth:"Bearer",
+   req:`?hard_delete=false`,
+   res:`204 No Content`,
+   curl:`curl -s -X DELETE "http://localhost:8000/api/v1/memory/<uuid>?hard_delete=false" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/memory/search", tag:"memory", s:"Search memories by query text with optional filters.", auth:"Bearer",
+   req:`{ "query", "memory_types", "scopes", "tags", "min_confidence", "min_importance", "organization_id", "limit" }`,
+   res:`MemorySearchResponse { results: [...], total, query }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/memory/search -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"query":"lateral movement"}'`},
+  {m:"GET",  p:"/api/v1/memory/stats/overview", tag:"memory", s:"Memory statistics overview.", auth:"Bearer",
+   req:null, res:`MemoryStatsResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/memory/stats/overview -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Organizations ---- */
+  {m:"POST", p:"/api/v1/organizations", tag:"organizations", s:"Create an organization (max 3 per non-superuser). Returns 201.", auth:"Bearer",
+   req:`{ "name", "slug" }`,
+   res:`OrganizationResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Acme SOC","slug":"acme-soc"}'`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}", tag:"organizations", s:"Get organization details (org admin only).", auth:"Bearer + org-admin",
+   req:null, res:`OrganizationResponse (403 if mismatch)`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3 -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/members", tag:"organizations", s:"List organization members (org admin only).", auth:"Bearer + org-admin",
+   req:`?skip=0&limit=100`,
+   res:`[ OrganizationMemberResponse ]`,
+   curl:`curl -s "http://localhost:8000/api/v1/organizations/3/members" -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Orchestration ---- */
+  {m:"POST", p:"/api/v1/orchestration/tasks", tag:"orchestration", s:"Submit a task for orchestration. Returns 201.", auth:"Bearer",
+   req:`{ "task_type", "title", "description", "organization_id", "priority", "context" }`,
+   res:`{ task_id, decision_id, status, created_at }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/orchestration/tasks -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"task_type":"investigation","title":"Triage alert 42","priority":"high"}'`},
+  {m:"GET",  p:"/api/v1/orchestration/tasks/{task_id}", tag:"orchestration", s:"Get task status.", auth:"Bearer",
+   req:null, res:`TaskStatusResponse { task_id, status, task_type, created_at, updated_at }`,
+   curl:`curl -s http://localhost:8000/api/v1/orchestration/tasks/<uuid> -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/orchestration/tasks/{task_id}/result", tag:"orchestration", s:"Get task execution result.", auth:"Bearer",
+   req:null, res:`TaskResultResponse { task_id, decision_id, status, success, summary, findings, recommendations, confidence_score, ... }`,
+   curl:`curl -s http://localhost:8000/api/v1/orchestration/tasks/<uuid>/result -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/orchestration/tasks/{task_id}/cancel", tag:"orchestration", s:"Cancel a task.", auth:"Bearer",
+   req:null, res:`{ task_id, cancelled: true, timestamp }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/orchestration/tasks/<uuid>/cancel -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/orchestration/stats", tag:"orchestration", s:"Orchestrator statistics.", auth:"Bearer",
+   req:null, res:`OrchestratorStatsResponse { total_tasks, completed_tasks, failed_tasks, cancelled_tasks, active_tasks, pending_tasks, timestamp }`,
+   curl:`curl -s http://localhost:8000/api/v1/orchestration/stats -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/orchestration/health", tag:"orchestration", s:"Orchestrator health check.", auth:"Bearer",
+   req:null, res:`OrchestratorHealthResponse { status, timestamp, statistics, error }`,
+   curl:`curl -s http://localhost:8000/api/v1/orchestration/health -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Learning ---- */
+  {m:"POST", p:"/api/v1/learning/feedback", tag:"learning", s:"Record analyst feedback on an orchestration decision.", auth:"Bearer",
+   req:`{ "decision_id", "feedback_type", "score", "notes" }`,
+   res:`FeedbackResponse { decision_id, feedback_type, score, previous_confidence, adjusted_confidence, message }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/learning/feedback -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"decision_id":"...","feedback_type":"positive","score":0.9}'`},
+  {m:"GET",  p:"/api/v1/learning/experiences", tag:"learning", s:"List past orchestration experiences with filters.", auth:"Bearer",
+   req:`?task_type=&limit=50&offset=0&has_feedback=`,
+   res:`ExperienceListResponse { items: [...], total, limit, offset }`,
+   curl:`curl -s "http://localhost:8000/api/v1/learning/experiences?limit=50" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/learning/analytics", tag:"learning", s:"Aggregate outcome analytics by task type.", auth:"Bearer",
+   req:null, res:`ExperienceAnalyticsResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/learning/analytics -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/learning/stats", tag:"learning", s:"Learning stats for a task type (used by PlanningEngine).", auth:"Bearer",
+   req:`?task_type=<required>`,
+   res:`LearningStatsResponse { task_type, total_count, success_rate, avg_confidence, trend }`,
+   curl:`curl -s "http://localhost:8000/api/v1/learning/stats?task_type=investigation" -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Integrations ---- */
+  {m:"GET",  p:"/api/v1/integrations", tag:"integrations", s:"List registered integration tools with health.", auth:"Bearer",
+   req:null, res:`IntegrationListResponse { integrations: [...], total }`,
+   curl:`curl -s http://localhost:8000/api/v1/integrations -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/integrations/{name}/health", tag:"integrations", s:"Detailed health for a specific integration (wazuh, misp, otx…).", auth:"Bearer",
+   req:null, res:`IntegrationHealthResponse { name, healthy, status, checks, message, checked_at }`,
+   curl:`curl -s http://localhost:8000/api/v1/integrations/wazuh/health -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/integrations/{name}/execute", tag:"integrations", s:"Execute an action on an integration tool.", auth:"Bearer",
+   req:`{ "action": "fetch_alerts", "parameters": {...} }`,
+   res:`IntegrationExecuteResponse { success, action, tool_name, output, error, execution_time_ms }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/integrations/abuseipdb/execute -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"action":"check_ip","parameters":{"ip":"1.2.3.4"}}'`},
+  {m:"POST", p:"/api/v1/integrations/notify", tag:"integrations", s:"Send a notification via Slack or email.", auth:"Bearer",
+   req:`{ "channel": "slack" | "email", "to", "subject", "body", "severity" }`,
+   res:`NotificationResponse { success, channel, to, message, error }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/integrations/notify -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"channel":"slack","to":"#soc","body":"Alert!"}'`},
+
+  /* ---- Browser ---- */
+  {m:"GET",  p:"/api/v1/browser", tag:"browser", s:"List browser automation tools (Playwright).", auth:"Bearer",
+   req:null, res:`BrowserToolListResponse { tools: [...], total }`,
+   curl:`curl -s http://localhost:8000/api/v1/browser -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/browser/{name}/health", tag:"browser", s:"Health check for a browser tool.", auth:"Bearer",
+   req:null, res:`BrowserHealthResponse { name, healthy, status, checks, message, checked_at }`,
+   curl:`curl -s http://localhost:8000/api/v1/browser/playwright/health -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/browser/{name}/execute", tag:"browser", s:"Execute a browser action (navigate, screenshot, extract…).", auth:"Bearer",
+   req:`{ "action": "navigate", "parameters": { "url": "..." } }`,
+   res:`BrowserActionResult { success, action, tool_name, url, title, text, data, html, has_screenshot, screenshot_data, error, execution_time_ms }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/browser/playwright/execute -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"action":"navigate","parameters":{"url":"https://example.com"}}'`},
+
+  /* ---- Agents ---- */
+  {m:"GET",  p:"/api/v1/agents", tag:"agents", s:"List all registered agents with status and health.", auth:"Bearer",
+   req:null, res:`AgentListResponse { agents: [ AgentInfo ], total }`,
+   curl:`curl -s http://localhost:8000/api/v1/agents -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/agents/{name}", tag:"agents", s:"Details for a specific agent (soc, dfir, recon, threat_hunter…).", auth:"Bearer",
+   req:null, res:`AgentInfo`,
+   curl:`curl -s http://localhost:8000/api/v1/agents/soc -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/agents/{name}/execute", tag:"agents", s:"Directly execute an agent.", auth:"Bearer",
+   req:`{ "task_type": "general", "description": "...", "parameters": {...} }`,
+   res:`AgentExecuteResponse { success, agent_name, agent_type, output, summary, confidence, error, execution_time_ms }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/agents/soc/execute -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"task_type":"triage","description":"Analyze alert 42"}'`},
+  {m:"POST", p:"/api/v1/agents/collaborate", tag:"agents", s:"Run a multi-agent collaboration (chain / fan_out / consensus).", auth:"Bearer",
+   req:`{ "strategy": "chain", "task_type": "investigation", "description": "...", "agent_names": ["soc","dfir"], "parameters": {...} }`,
+   res:`CollaborateResponse { collaboration_id, strategy, status, results: [...], handoff, summary, created_at, completed_at }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/agents/collaborate -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"strategy":"chain","agent_names":["soc","dfir"]}'`},
+  {m:"GET",  p:"/api/v1/agents/collaborate/{collaboration_id}", tag:"agents", s:"Status of a collaboration task.", auth:"Bearer",
+   req:null, res:`CollaborationStatusResponse { collaboration_id, strategy, status, results_count, total_agents, created_at, completed_at }`,
+   curl:`curl -s http://localhost:8000/api/v1/agents/collaborate/<uuid> -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Knowledge Graph ---- */
+  {m:"POST", p:"/api/v1/knowledge-graph/entities", tag:"knowledge-graph", s:"Create an entity node. Returns 201.", auth:"Bearer",
+   req:`EntityNode { name, entity_type, description, confidence, importance, tags, properties }`,
+   res:`EntityNode (with assigned entity_id)`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/knowledge-graph/entities -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"185.220.101.1","entity_type":"ip_address"}'`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/entities/{entity_id}", tag:"knowledge-graph", s:"Get an entity by ID.", auth:"Bearer",
+   req:null, res:`EntityNode (404 if not found)`,
+   curl:`curl -s http://localhost:8000/api/v1/knowledge-graph/entities/<uuid> -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/entities", tag:"knowledge-graph", s:"Search/list entities with filters.", auth:"Bearer",
+   req:`?query_text=&entity_type=&tag=&min_confidence=&min_importance=&limit=20&offset=0`,
+   res:`[ EntityNode ]`,
+   curl:`curl -s "http://localhost:8000/api/v1/knowledge-graph/entities?query_text=malware" -H "Authorization: Bearer $TOKEN"`},
+  {m:"DELETE", p:"/api/v1/knowledge-graph/entities/{entity_id}", tag:"knowledge-graph", s:"Delete an entity (cascade=true removes relationships).", auth:"Bearer",
+   req:`?cascade=false`,
+   res:`204 No Content`,
+   curl:`curl -s -X DELETE "http://localhost:8000/api/v1/knowledge-graph/entities/<uuid>?cascade=true" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/knowledge-graph/relationships", tag:"knowledge-graph", s:"Create a relationship between two entities. Returns 201.", auth:"Bearer",
+   req:`{ "source_id", "target_id", "relationship_type", "weight" }`,
+   res:`Relationship (400 if source/target missing)`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/knowledge-graph/relationships -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"source_id":"<uuid>","target_id":"<uuid>","relationship_type":"indicates"}'`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/relationships/{rel_id}", tag:"knowledge-graph", s:"Get a relationship by ID.", auth:"Bearer",
+   req:null, res:`Relationship (404 if not found)`,
+   curl:`curl -s http://localhost:8000/api/v1/knowledge-graph/relationships/<uuid> -H "Authorization: Bearer $TOKEN"`},
+  {m:"DELETE", p:"/api/v1/knowledge-graph/relationships/{rel_id}", tag:"knowledge-graph", s:"Delete a relationship.", auth:"Bearer",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/knowledge-graph/relationships/<uuid> -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/neighbors/{entity_id}", tag:"knowledge-graph", s:"Get the neighborhood of an entity (BFS/DFS/weighted_bfs…).", auth:"Bearer",
+   req:`?max_depth=1&strategy_name=bfs`,
+   res:`Subgraph { entities, relationships }`,
+   curl:`curl -s "http://localhost:8000/api/v1/knowledge-graph/neighbors/<uuid>?max_depth=2" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/knowledge-graph/traverse", tag:"knowledge-graph", s:"Execute a graph traversal with a query + strategy.", auth:"Bearer",
+   req:`GraphQuery + ?strategy=bfs`,
+   res:`GraphResult`,
+   curl:`curl -s -X POST "http://localhost:8000/api/v1/knowledge-graph/traverse?strategy=bfs" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"query_text":"malware"}'`},
+  {m:"POST", p:"/api/v1/knowledge-graph/shortest-path", tag:"knowledge-graph", s:"Find the shortest weighted path between two entities.", auth:"Bearer",
+   req:`?source_id=<uuid>&target_id=<uuid>&max_depth=10`,
+   res:`GraphPath (404 if no path)`,
+   curl:`curl -s -X POST "http://localhost:8000/api/v1/knowledge-graph/shortest-path?source_id=<uuid>&target_id=<uuid>" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/knowledge-graph/graph-rag/enrich", tag:"knowledge-graph", s:"Enrich a text query with knowledge-graph context.", auth:"Bearer",
+   req:`?query_text=<required>&max_depth=2`,
+   res:`{ records_count, graph_nodes, graph_edges, entity_types, total_time_ms }`,
+   curl:`curl -s -X POST "http://localhost:8000/api/v1/knowledge-graph/graph-rag/enrich?query_text=apt" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/stats", tag:"knowledge-graph", s:"Knowledge graph statistics.", auth:"Bearer",
+   req:null, res:`{ ...node/edge counts... }`,
+   curl:`curl -s http://localhost:8000/api/v1/knowledge-graph/stats -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/knowledge-graph/health", tag:"knowledge-graph", s:"Health check for the knowledge graph system.", auth:"Bearer",
+   req:null, res:`{ status, ... }`,
+   curl:`curl -s http://localhost:8000/api/v1/knowledge-graph/health -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Chat ---- */
+  {m:"WS",   p:"/api/v1/chat/ws", tag:"chat", s:"WebSocket streaming chat. Auth via Sec-WebSocket-Protocol: auth,<jwt>.", auth:"WebSocket",
+   req:`JSON frames: { "message": "...", "conversation_id": "optional" }`,
+   res:`JSON frames: { "type": "status" | "response" | "error", "content", "conversation_id" }`,
+   curl:`# wscat or browser:
+wscat -c ws://localhost:8000/api/v1/chat/ws -H "Sec-WebSocket-Protocol: auth,<jwt>"
+> {"message":"Hello"}`},
+  {m:"POST", p:"/api/v1/chat/message", tag:"chat", s:"Send a chat message and get a response (REST fallback, no streaming).", auth:"Bearer",
+   req:`{ "message": "Triage alert 42", "conversation_id": "optional" }`,
+   res:`ChatResponse { response, conversation_id, intent }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/chat/message -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"message":"Hello"}'`},
+
+  /* ---- Audit ---- */
+  {m:"GET",  p:"/api/v1/audit/logs", tag:"audit", s:"Get paginated audit logs (filter by action / resource_type).", auth:"Bearer",
+   req:`?limit=50&offset=0&action=&resource_type=`,
+   res:`{ logs: [...], total, limit, offset }`,
+   curl:`curl -s "http://localhost:8000/api/v1/audit/logs?limit=50" -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/audit/logs/stats", tag:"audit", s:"Audit log statistics (by action, by resource).", auth:"Bearer",
+   req:null, res:`{ total_logs, by_action: {...}, by_resource: {...} }`,
+   curl:`curl -s http://localhost:8000/api/v1/audit/logs/stats -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Red Team ---- */
+  {m:"POST", p:"/api/v1/red-team/campaigns", tag:"red-team", s:"Launch a red team campaign.", auth:"Bearer",
+   req:`{ "name", "target", "phases": [...], "description", "rules_of_engagement_id" }`,
+   res:`{ status: "started", output }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/campaigns -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Q3 assessment","target":"10.0.0.0/24","phases":["reconnaissance"]}'`},
+  {m:"GET",  p:"/api/v1/red-team/campaigns/{campaign_id}", tag:"red-team", s:"Get campaign status.", auth:"Bearer",
+   req:null, res:`{ campaign_id, status, phases_completed, phases_total, findings_count }`,
+   curl:`curl -s http://localhost:8000/api/v1/red-team/campaigns/<id> -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/red-team/campaigns/{campaign_id}/execute-phase", tag:"red-team", s:"Execute the next phase of a campaign.", auth:"Bearer",
+   req:`{ "phase_name": "exploitation" }`,
+   res:`{ campaign_id, phase, status, findings }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/campaigns/<id>/execute-phase -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"phase_name":"exploitation"}'`},
+  {m:"GET",  p:"/api/v1/red-team/campaigns/{campaign_id}/findings", tag:"red-team", s:"Get findings from a campaign.", auth:"Bearer",
+   req:null, res:`{ campaign_id, total_findings, findings, summary }`,
+   curl:`curl -s http://localhost:8000/api/v1/red-team/campaigns/<id>/findings -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/red-team/tools/payload", tag:"red-team", s:"Generate a security assessment payload.", auth:"Bearer",
+   req:`{ "payload_type", "target_os", "encoding", "options" }`,
+   res:`{ status: "generated", output }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/tools/payload -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"payload_type":"meterpreter","target_os":"windows"}'`},
+  {m:"POST", p:"/api/v1/red-team/c2/deploy", tag:"red-team", s:"Deploy C2 infrastructure.", auth:"Bearer",
+   req:`{ "listener_type", "host", "port", "options" }`,
+   res:`{ status: "deployed", output }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/c2/deploy -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"listener_type":"https","port":443}'`},
+  {m:"POST", p:"/api/v1/red-team/c2/teardown", tag:"red-team", s:"Teardown C2 infrastructure.", auth:"Bearer",
+   req:`{ "framework", "deployment_id" }`,
+   res:`{ status: "destroyed", message }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/c2/teardown -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"framework":"sliver"}'`},
+  {m:"GET",  p:"/api/v1/red-team/c2/beacons", tag:"red-team", s:"List active C2 beacons.", auth:"Bearer",
+   req:null, res:`{ active_beacons: [...], beacons: [...] }`,
+   curl:`curl -s http://localhost:8000/api/v1/red-team/c2/beacons -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/red-team/purple/exercise", tag:"red-team", s:"Run a purple team exercise (coverage gaps).", auth:"Bearer",
+   req:`{ "name", "attack_scenario", "blue_team_agents", "red_team_agents", "duration_minutes" }`,
+   res:`{ status: "completed", output }`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/red-team/purple/exercise -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Ransomware drill","attack_scenario":"T1486"}'`},
+  {m:"GET",  p:"/api/v1/red-team/purple/report", tag:"red-team", s:"Generate a purple team exercise report.", auth:"Bearer",
+   req:`?exercise_ids=<comma-separated>`,
+   res:`{ status: "generated", output }`,
+   curl:`curl -s "http://localhost:8000/api/v1/red-team/purple/report?exercise_ids=1,2" -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Teams ---- */
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/teams", tag:"teams", s:"List teams in an organization.", auth:"Bearer",
+   req:`?skip=0&limit=50`,
+   res:`[ TeamResponse ]`,
+   curl:`curl -s "http://localhost:8000/api/v1/organizations/3/teams" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/organizations/{org_id}/teams", tag:"teams", s:"Create a team. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ "name", "slug", "description", "max_members", "is_default" }`,
+   res:`TeamResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/teams -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"IR Team","slug":"ir-team"}'`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/teams/{team_id}", tag:"teams", s:"Team details with member count.", auth:"Bearer",
+   req:null, res:`TeamDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/teams/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"PATCH", p:"/api/v1/organizations/{org_id}/teams/{team_id}", tag:"teams", s:"Update a team.", auth:"Bearer + org-admin",
+   req:`{ "name", "description", ... }`,
+   res:`TeamResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/organizations/3/teams/1 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"description":"Updated"}'`},
+  {m:"DELETE", p:"/api/v1/organizations/{org_id}/teams/{team_id}", tag:"teams", s:"Delete a team (soft).", auth:"Bearer + org-admin",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/organizations/3/teams/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/teams/{team_id}/members", tag:"teams", s:"List members of a team.", auth:"Bearer",
+   req:null, res:`[ TeamMemberDetailResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/teams/1/members -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/organizations/{org_id}/teams/{team_id}/members", tag:"teams", s:"Add a member to a team. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ "user_id", "role" }`,
+   res:`TeamMemberResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/teams/1/members -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"user_id":5,"role":"member"}'`},
+  {m:"PATCH", p:"/api/v1/organizations/{org_id}/teams/{team_id}/members/{user_id}", tag:"teams", s:"Update a team member's role.", auth:"Bearer + org-admin",
+   req:`{ "role": "lead" }`,
+   res:`TeamMemberResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/organizations/3/teams/1/members/5 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"role":"lead"}'`},
+  {m:"DELETE", p:"/api/v1/organizations/{org_id}/teams/{team_id}/members/{user_id}", tag:"teams", s:"Remove a member from a team.", auth:"Bearer + org-admin",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/organizations/3/teams/1/members/5 -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Projects ---- */
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/projects", tag:"projects", s:"List projects (optional status filter).", auth:"Bearer",
+   req:`?skip=0&limit=50&status=active`,
+   res:`[ ProjectResponse ]`,
+   curl:`curl -s "http://localhost:8000/api/v1/organizations/3/projects" -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/organizations/{org_id}/projects", tag:"projects", s:"Create a project. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ "name", "slug", "description", "team_id", "project_type", "status" }`,
+   res:`ProjectResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/projects -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Detection Engineering","slug":"det-eng"}'`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/projects/{project_id}", tag:"projects", s:"Project details with environment count.", auth:"Bearer",
+   req:null, res:`ProjectDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/projects/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"PATCH", p:"/api/v1/organizations/{org_id}/projects/{project_id}", tag:"projects", s:"Update a project.", auth:"Bearer + org-admin",
+   req:`{ "name", "description", ... }`,
+   res:`ProjectResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/organizations/3/projects/1 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"status":"archived"}'`},
+  {m:"DELETE", p:"/api/v1/organizations/{org_id}/projects/{project_id}", tag:"projects", s:"Delete a project (soft).", auth:"Bearer + org-admin",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/organizations/3/projects/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/projects/{project_id}/environments", tag:"projects", s:"List environments for a project.", auth:"Bearer",
+   req:null, res:`[ EnvironmentResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/projects/1/environments -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/organizations/{org_id}/projects/{project_id}/environments", tag:"projects", s:"Create an environment. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ ...environment data... }`,
+   res:`EnvironmentResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/projects/1/environments -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"staging"}'`},
+  {m:"PATCH", p:"/api/v1/organizations/{org_id}/projects/{project_id}/environments/{env_id}", tag:"projects", s:"Update an environment.", auth:"Bearer + org-admin",
+   req:`{ ...environment updates... }`,
+   res:`EnvironmentResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/organizations/3/projects/1/environments/2 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"prod"}'`},
+  {m:"DELETE", p:"/api/v1/organizations/{org_id}/projects/{project_id}/environments/{env_id}", tag:"projects", s:"Delete an environment (soft).", auth:"Bearer + org-admin",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/organizations/3/projects/1/environments/2 -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Organization Roles ---- */
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/roles", tag:"organization-roles", s:"List roles in an organization.", auth:"Bearer",
+   req:null, res:`[ OrganizationRoleDetailResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/roles -H "Authorization: Bearer $TOKEN"`},
+  {m:"POST", p:"/api/v1/organizations/{org_id}/roles", tag:"organization-roles", s:"Create a role binding in an organization. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ "name", "description", "role_id" }`,
+   res:`OrganizationRoleResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/roles -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"name":"Analyst","role_id":4}'`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/roles/{role_id}", tag:"organization-roles", s:"Organization role details with permissions.", auth:"Bearer",
+   req:null, res:`OrganizationRoleDetailResponse`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/roles/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"PATCH", p:"/api/v1/organizations/{org_id}/roles/{role_id}", tag:"organization-roles", s:"Update an organization role.", auth:"Bearer + org-admin",
+   req:`{ "name", "description", "role_id" }`,
+   res:`OrganizationRoleResponse`,
+   curl:`curl -s -X PATCH http://localhost:8000/api/v1/organizations/3/roles/1 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"description":"Updated"}'`},
+  {m:"DELETE", p:"/api/v1/organizations/{org_id}/roles/{role_id}", tag:"organization-roles", s:"Delete an organization role (soft).", auth:"Bearer + org-admin",
+   req:null, res:`204 No Content`,
+   curl:`curl -s -X DELETE http://localhost:8000/api/v1/organizations/3/roles/1 -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/roles/system-roles", tag:"organization-roles", s:"List all system roles.", auth:"Bearer",
+   req:null, res:`[ RoleDetailResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/roles/system-roles -H "Authorization: Bearer $TOKEN"`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/roles/permissions", tag:"organization-roles", s:"List all available permissions.", auth:"Bearer",
+   req:null, res:`[ PermissionResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/roles/permissions -H "Authorization: Bearer $TOKEN"`},
+
+  /* ---- Rules of Engagement ---- */
+  {m:"POST", p:"/api/v1/organizations/{org_id}/rules-of-engagement", tag:"rules-of-engagement", s:"Create an approved target rule. Returns 201.", auth:"Bearer + org-admin",
+   req:`{ "target": "10.0.0.0/24", "target_type": "cidr" }`,
+   res:`RuleOfEngagementResponse`,
+   curl:`curl -s -X POST http://localhost:8000/api/v1/organizations/3/rules-of-engagement -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"target":"10.0.0.0/24","target_type":"cidr"}'`},
+  {m:"GET",  p:"/api/v1/organizations/{org_id}/rules-of-engagement", tag:"rules-of-engagement", s:"List active Rules of Engagement.", auth:"Bearer",
+   req:null, res:`[ RuleOfEngagementResponse ]`,
+   curl:`curl -s http://localhost:8000/api/v1/organizations/3/rules-of-engagement -H "Authorization: Bearer $TOKEN"`}
+];
+
+/* =====================================================================
+   Configuration tables (from app/core/config.py + docker-compose.yml)
+   ===================================================================== */
+var CONFIG = {
+  "cfg-app": [
+    ["APP_NAME", "GhostForge AI", "Application display name"],
+    ["APP_VERSION", "1.0.0", "Application version"],
+    ["ENVIRONMENT", "local", "Environment: local, lab, staging, production"],
+    ["DEBUG", "false", "Enable debug mode (verbose errors)"],
+    ["API_V1_STR", "/api/v1", "API v1 URL prefix"],
+    ["MAX_REQUEST_BODY_SIZE", "10485760", "Max request body bytes (10 MB)"],
+    ["CORS_ORIGINS", "http://localhost:3000 …", "Allowed CORS origins (list)"],
+    ["ALLOWED_HOSTS", "localhost, 127.0.0.1, backend, test, testserver, .ghostforge.local", "Allowed Host header values"]
+  ],
+  "cfg-db": [
+    ["DATABASE_URL", "postgresql+asyncpg://user:password@localhost:5432/ghostforge", "PostgreSQL URL"],
+    ["DB_POOL_SIZE", "20", "Connection pool size"],
+    ["DB_MAX_OVERFLOW", "10", "Max overflow connections"],
+    ["DB_POOL_RECYCLE", "3600", "Pool recycle time (seconds)"],
+    ["REDIS_URL", "redis://localhost:6379/0", "Redis connection URL"],
+    ["REDIS_TIMEOUT", "5", "Redis connection timeout (seconds)"],
+    ["QDRANT_URL", "http://localhost:6333", "Qdrant vector DB URL"],
+    ["QDRANT_TIMEOUT", "5", "Qdrant connection timeout (seconds)"]
+  ],
+  "cfg-sec": [
+    ["SECRET_KEY", "\"\"", "JWT signing key (REQUIRED ≥32 chars in staging/production)"],
+    ["ACCESS_TOKEN_EXPIRE_MINUTES", "30", "Access token lifetime"],
+    ["ALGORITHM", "HS256", "JWT signing algorithm"]
+  ],
+  "cfg-int": [
+    ["WAZUH_BASE_URL", "\"\"", "Wazuh Manager API base URL"],
+    ["WAZUH_API_TOKEN", "\"\"", "Wazuh API JWT token"],
+    ["VELOCIRAPTOR_BASE_URL", "\"\"", "Velociraptor API URL"],
+    ["VELOCIRAPTOR_API_KEY", "\"\"", "Velociraptor API key"],
+    ["MISP_BASE_URL", "\"\"", "MISP instance base URL"],
+    ["MISP_API_KEY", "\"\"", "MISP API key"],
+    ["ABUSEIPDB_API_KEY", "\"\"", "AbuseIPDB API key (free tier)"],
+    ["OTX_API_KEY", "\"\"", "AlienVault OTX API key (free tier)"],
+    ["METASPLOIT_HOST", "127.0.0.1", "Metasploit msfrpc host"],
+    ["METASPLOIT_PORT", "55553", "Metasploit msfrpc port"],
+    ["METASPLOIT_PASSWORD", "\"\"", "Metasploit msfrpc password"],
+    ["SLIVER_HOST", "127.0.0.1", "Sliver C2 server host"],
+    ["SLIVER_PORT", "31337", "Sliver C2 server port"],
+    ["GOPHISH_HOST", "127.0.0.1", "Gophish server host"],
+    ["GOPHISH_PORT", "3333", "Gophish API port"],
+    ["GOPHISH_API_KEY", "\"\"", "Gophish API key"]
+  ],
+  "cfg-notif": [
+    ["SLACK_WEBHOOK_URL", "\"\"", "Slack Incoming Webhook URL"],
+    ["SMTP_HOST", "\"\"", "SMTP server hostname"],
+    ["SMTP_PORT", "587", "SMTP server port"],
+    ["SMTP_USER", "\"\"", "SMTP username"],
+    ["SMTP_PASSWORD", "\"\"", "SMTP password"],
+    ["SMTP_FROM", "ghostforge@localhost", "From email address"]
+  ],
+  "cfg-browser": [
+    ["BROWSER_HEADLESS", "true", "Run Playwright in headless mode"],
+    ["BROWSER_TIMEOUT", "30000", "Browser action timeout (ms)"],
+    ["BROWSER_VIEWPORT_WIDTH", "1280", "Browser viewport width"],
+    ["BROWSER_VIEWPORT_HEIGHT", "720", "Browser viewport height"]
+  ],
+  "cfg-ai": [
+    ["MODEL_PROVIDER", "local", "Model provider: 'local' (Ollama) or 'mock'"],
+    ["OLLAMA_BASE_URL", "http://localhost:11434", "Ollama server base URL"],
+    ["OLLAMA_ALLOW_AUTO_INSTALL", "false", "Opt-in for model auto-install (keep false)"],
+    ["MEMORY_BACKEND", "inmemory", "Memory backend: 'inmemory' or 'postgresql'"],
+    ["EXPERIENCE_STORE_BACKEND", "inmemory", "Experience store: 'inmemory' or 'postgresql'"],
+    ["QDRANT_ENABLED", "true", "Enable Qdrant vector storage for embeddings"]
+  ],
+  "cfg-log": [
+    ["LOG_LEVEL", "INFO", "Logging level"],
+    ["LOG_DIR", "logs", "Log file directory"]
+  ]
+};
+
+/* =====================================================================
+   Render helpers
+   ===================================================================== */
+function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+var TAG_ORDER = ["health","status","monitoring","auth","admin","alerts","cases","iocs","approvals","memory","organizations","orchestration","learning","integrations","browser","agents","knowledge-graph","chat","audit","red-team","teams","projects","organization-roles","rules-of-engagement"];
+var TAG_LABELS = {
+  "health":"Health","status":"Status","monitoring":"Monitoring","auth":"Authentication","admin":"Admin / Sessions",
+  "alerts":"Alerts","cases":"Cases","iocs":"Indicators (IOCs)","approvals":"Approvals","memory":"Memory",
+  "organizations":"Organizations","orchestration":"Orchestration","learning":"Outcome Learning","integrations":"Integrations",
+  "browser":"Browser Automation","agents":"Agents","knowledge-graph":"Knowledge Graph","chat":"Chat","audit":"Audit Log",
+  "red-team":"Red Team","teams":"Teams","projects":"Projects","organization-roles":"Organization Roles","rules-of-engagement":"Rules of Engagement"
+};
+
+function buildTagNav() {
+  var nav = document.getElementById("tag-nav");
+  var html = "";
+  for (var i=0;i<TAG_ORDER.length;i++){
+    var t = TAG_ORDER[i];
+    var count = ENDPOINTS.filter(function(e){return e.tag===t;}).length;
+    html += '<a href="#tag-'+t+'" data-nav>'+esc(TAG_LABELS[t]||t)+' <span style="color:#b0a98f">'+count+'</span></a>';
+  }
+  nav.innerHTML = html;
+}
+
+function endpointCard(e) {
+  var authCls = (e.auth==="Public" || e.auth==="WebSocket") ? "" : " locked";
+  var authLabel = (e.auth==="Public") ? "Public" : (e.auth==="WebSocket") ? "WebSocket" : e.auth;
+  var reqHtml = e.req ? '<div class="ep-field"><span class="k">Request body</span><pre><code>'+esc(e.req)+'</code></pre></div>' : '<div class="ep-field"><span class="k">Request body</span><pre><code>— none —</code></pre></div>';
+  var resHtml = '<div class="ep-field"><span class="k">Response</span><pre><code>'+esc(e.res)+'</code></pre></div>';
+  var curlHtml = '<div class="ep-field"><span class="k">Example</span><pre><code>'+esc(e.curl)+'</code></pre></div>';
+  return '<div class="ep" data-m="'+esc(e.m)+'" data-tag="'+esc(e.tag)+'" data-path="'+esc(e.p).toLowerCase()+'" data-summary="'+esc(e.s).toLowerCase()+'" data-auth="'+esc(e.auth).toLowerCase()+'">'+
+    '<div class="ep-head">'+
+      '<span class="method m-'+esc(e.m)+'">'+esc(e.m)+'</span>'+
+      '<span class="ep-path">'+esc(e.p)+'</span>'+
+      '<span class="ep-auth'+authCls+'">'+esc(authLabel)+'</span>'+
+      '<span class="chev">▶</span>'+
+    '</div>'+
+    '<div class="ep-summary">'+esc(e.s)+'</div>'+
+    '<div class="ep-body">'+reqHtml+resHtml+curlHtml+'</div>'+
+  '</div>';
+}
+
+function renderEndpoints() {
+  var root = document.getElementById("api-root");
+  var html = "";
+  for (var i=0;i<TAG_ORDER.length;i++){
+    var t = TAG_ORDER[i];
+    var eps = ENDPOINTS.filter(function(e){return e.tag===t;});
+    if (!eps.length) continue;
+    html += '<div class="tag-block" id="tag-'+t+'">';
+    html += '<div class="tag-head"><h3>'+esc(TAG_LABELS[t]||t)+'</h3><span class="count">'+eps.length+' endpoint'+(eps.length===1?'':'s')+'</span></div>';
+    for (var j=0;j<eps.length;j++){ html += endpointCard(eps[j]); }
+    html += '</div>';
+  }
+  root.innerHTML = html;
+  document.getElementById("total-count").textContent = ENDPOINTS.length;
+  document.getElementById("shown-count").textContent = ENDPOINTS.length;
+
+  // wire expand/collapse
+  Array.prototype.forEach.call(document.querySelectorAll(".ep-head"), function(h){
+    h.addEventListener("click", function(){ this.parentNode.classList.toggle("open"); });
+  });
+}
+
+/* =====================================================================
+   Search (client-side) — matches method, path, tag, description, auth
+   ===================================================================== */
+function applySearch(q) {
+  q = (q||"").trim().toLowerCase();
+  var cards = document.querySelectorAll(".ep");
+  var shown = 0;
+  var visibleTags = {};
+  for (var i=0;i<cards.length;i++){
+    var c = cards[i];
+    var hay = (c.getAttribute("data-m")+" "+c.getAttribute("data-path")+" "+c.getAttribute("data-tag")+" "+c.getAttribute("data-summary")+" "+c.getAttribute("data-auth"));
+    var match = !q || hay.indexOf(q) !== -1;
+    c.style.display = match ? "" : "none";
+    if (match) { shown++; visibleTags[c.getAttribute("data-tag")] = true; }
+  }
+  // show/hide tag blocks
+  Array.prototype.forEach.call(document.querySelectorAll(".tag-block"), function(b){
+    var id = b.id.replace("tag-","");
+    b.style.display = (visibleTags[id] || !q) ? "" : "none";
+  });
+  document.getElementById("shown-count").textContent = shown;
+  document.getElementById("no-results").style.display = shown ? "none" : "block";
+}
+
+function renderConfig() {
+  for (var id in CONFIG) {
+    var tbody = document.getElementById(id);
+    var rows = CONFIG[id].map(function(r){
+      return '<tr><td><code>'+esc(r[0])+'</code></td><td><code>'+esc(r[1])+'</code></td><td>'+esc(r[2])+'</td></tr>';
+    }).join("");
+    tbody.innerHTML = '<tr><th>Variable</th><th>Default</th><th>Description</th></tr>' + rows;
+  }
+}
+
+/* scroll-spy for the sidebar */
+function spy() {
+  var links = document.querySelectorAll('[data-nav]');
+  var pos = window.scrollY + 90;
+  var currentId = null;
+  document.querySelectorAll("section.doc-section").forEach(function(sec){
+    if (sec.offsetTop <= pos) currentId = sec.id;
+  });
+  links.forEach(function(a){
+    a.classList.toggle("active", a.getAttribute("href") === "#"+currentId);
+  });
+}
+
+document.addEventListener("DOMContentLoaded", function(){
+  buildTagNav();
+  renderEndpoints();
+  renderConfig();
+  var apiSearch = document.getElementById("api-search");
+  var navSearch = document.getElementById("nav-search");
+  apiSearch.addEventListener("input", function(){ applySearch(this.value); });
+  navSearch.addEventListener("input", function(){
+    apiSearch.value = this.value;
+    applySearch(this.value);
+    if (this.value.trim()) document.getElementById("api-reference").scrollIntoView({behavior:"smooth"});
+  });
+  window.addEventListener("scroll", spy);
+  spy();
+});
+</script>
+</body>
+</html>

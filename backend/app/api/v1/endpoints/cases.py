@@ -25,7 +25,8 @@ from app.schemas.case import (
     TimelineEntryResponse,
 )
 from app.services.case import CaseService
-from app.dependencies import get_db, get_current_user, require_permission
+from app.dependencies import get_db, get_auth_context
+from app.dependencies.auth import AuthContext
 
 logger = logging.getLogger(__name__)
 
@@ -40,32 +41,22 @@ def _get_case_service(db: AsyncSession) -> CaseService:
 @router.post("", response_model=CaseDetailResponse, status_code=status.HTTP_201_CREATED)
 async def create_case(
     request: CaseCreateRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseDetailResponse:
     """
     Create a new investigation case.
 
     Aggregates alerts into an incident for investigation.
-
-    Args:
-        request: Case creation data
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Created case details
-
-    Permissions:
-        - cases:create
+    Organization is derived from the authenticated context.
     """
-    user_id = int(current_user.get("sub", 0))
-
     try:
         case_service = CaseService(db)
+        case_data = request.model_dump()
+        case_data["organization_id"] = ctx.organization_id
         case, error = await case_service.create_case(
-            case_data=request.model_dump(),
-            created_by=user_id,
+            case_data=case_data,
+            created_by=ctx.user_id,
         )
 
         if error:
@@ -74,10 +65,11 @@ async def create_case(
                 detail=error,
             )
 
-        # Fetch with full details
-        case = await case_service.get_case(case.id)
+        case = await case_service.get_case(case.id, ctx.organization_id)
         return CaseDetailResponse.model_validate(case)
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to create case: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -95,30 +87,15 @@ async def list_cases(
     search: Optional[str] = Query(None, description="Search in title/description"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseListPaginatedResponse:
-    """
-    List cases with filtering and pagination.
-
-    Args:
-        status_filter: Filter by status
-        severity: Filter by severity
-        assigned_to: Filter by assignee
-        created_by: Filter by creator
-        search: Search in title/description
-        page: Page number (1-indexed)
-        limit: Items per page (1-100)
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Paginated case list
-    """
+    """List cases with filtering and pagination — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
 
         cases, total = await case_service.get_cases(
+            organization_id=ctx.organization_id,
             status=status_filter,
             severity=severity,
             assigned_to=assigned_to,
@@ -163,26 +140,16 @@ async def list_cases(
         )
 
 
-@router.get("/{case_id}", response_model=CaseDetailResponse)
+@router.get("/{case_id:int}", response_model=CaseDetailResponse)
 async def get_case_detail(
     case_id: int,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseDetailResponse:
-    """
-    Get full case details including alerts, notes, timeline, and evidence.
-
-    Args:
-        case_id: Case ID
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Case detail response
-    """
+    """Get full case details — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
-        case = await case_service.get_case(case_id)
+        case = await case_service.get_case(case_id, ctx.organization_id)
 
         if not case:
             raise HTTPException(
@@ -202,39 +169,21 @@ async def get_case_detail(
         )
 
 
-@router.patch("/{case_id}", response_model=CaseDetailResponse)
+@router.patch("/{case_id:int}", response_model=CaseDetailResponse)
 async def update_case_status(
     case_id: int,
     request: CaseStatusUpdateRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseDetailResponse:
-    """
-    Update case status.
-
-    Status transitions:
-        - new → investigating, contained, resolved
-        - investigating → contained, resolved
-        - contained → resolved, investigating
-        - resolved → (terminal)
-
-    Args:
-        case_id: Case ID
-        request: Status update request
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Updated case
-    """
-    user_id = int(current_user.get("sub", 0))
-
+    """Update case status — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
         case, error = await case_service.update_case_status(
             case_id=case_id,
             new_status=request.status,
-            actor_id=user_id,
+            actor_id=ctx.user_id,
+            organization_id=ctx.organization_id,
         )
 
         if not case and error:
@@ -260,36 +209,27 @@ async def update_case_status(
         )
 
 
-@router.post("/{case_id}/alerts", response_model=CaseAlertResponse)
+@router.post("/{case_id:int}/alerts", response_model=CaseAlertResponse)
 async def link_alert_to_case(
     case_id: int,
     request: CaseAlertLinkRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseAlertResponse:
-    """
-    Link an alert to a case.
-
-    Alerts linked to a case are grouped under that investigation.
-
-    Args:
-        case_id: Case ID
-        request: Alert link request
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Case-alert link details
-    """
-    user_id = int(current_user.get("sub", 0))
-
+    """Link an alert to a case — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
+        # Verify case belongs to org before linking
+        case = await case_service.get_case(case_id, ctx.organization_id)
+        if not case:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+
         link, error = await case_service.link_alert_to_case(
             case_id=case_id,
             alert_id=request.alert_id,
-            linked_by=user_id,
+            linked_by=ctx.user_id,
             link_reason=request.link_reason,
+            organization_id=ctx.organization_id,
         )
 
         if error:
@@ -315,35 +255,28 @@ async def link_alert_to_case(
         )
 
 
-@router.post("/{case_id}/notes", response_model=CaseNoteResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/{case_id:int}/notes", response_model=CaseNoteResponse, status_code=status.HTTP_201_CREATED)
 async def add_case_note(
     case_id: int,
     request: CaseNoteAddRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseNoteResponse:
-    """
-    Add an investigation note to a case.
-
-    Args:
-        case_id: Case ID
-        request: Note content
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Created note
-    """
-    user_id = int(current_user.get("sub", 0))
-
+    """Add an investigation note to a case — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
+        # Verify case belongs to org
+        case = await case_service.get_case(case_id, ctx.organization_id)
+        if not case:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+
         note, error = await case_service.add_note(
             case_id=case_id,
             content=request.content,
-            author_id=user_id,
+            author_id=ctx.user_id,
             note_type=request.note_type,
             is_internal=request.is_internal,
+            organization_id=ctx.organization_id,
         )
 
         if error:
@@ -369,33 +302,27 @@ async def add_case_note(
         )
 
 
-@router.get("/{case_id}/timeline", response_model=TimelinePaginatedResponse)
+@router.get("/{case_id:int}/timeline", response_model=TimelinePaginatedResponse)
 async def get_case_timeline(
     case_id: int,
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> TimelinePaginatedResponse:
-    """
-    Get activity timeline for a case.
-
-    Args:
-        case_id: Case ID
-        page: Page number
-        limit: Items per page
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Paginated timeline entries
-    """
+    """Get activity timeline for a case — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
+        # Verify case belongs to org
+        case = await case_service.get_case(case_id, ctx.organization_id)
+        if not case:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+
         entries, total = await case_service.get_timeline(
             case_id=case_id,
             page=page,
             limit=limit,
+            organization_id=ctx.organization_id,
         )
 
         entry_responses = [
@@ -412,6 +339,8 @@ async def get_case_timeline(
             pages=pages,
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to get timeline for case {case_id}: {str(e)}", exc_info=True)
         raise HTTPException(
@@ -420,33 +349,26 @@ async def get_case_timeline(
         )
 
 
-@router.post("/{case_id}/evidence", response_model=CaseEvidenceResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/{case_id:int}/evidence", response_model=CaseEvidenceResponse, status_code=status.HTTP_201_CREATED)
 async def add_case_evidence(
     case_id: int,
     request: CaseEvidenceRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseEvidenceResponse:
-    """
-    Register evidence on a case.
-
-    Args:
-        case_id: Case ID
-        request: Evidence details
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Registered evidence
-    """
-    user_id = int(current_user.get("sub", 0))
-
+    """Register evidence on a case — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
+        # Verify case belongs to org
+        case = await case_service.get_case(case_id, ctx.organization_id)
+        if not case:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Case not found")
+
         evidence, error = await case_service.add_evidence(
             case_id=case_id,
             evidence_data=request.model_dump(),
-            uploaded_by=user_id,
+            uploaded_by=ctx.user_id,
+            organization_id=ctx.organization_id,
         )
 
         if error:
@@ -472,25 +394,16 @@ async def add_case_evidence(
         )
 
 
-@router.get("/stats/overview", response_model=CaseStatsResponse)
+@router.get("/summary", response_model=CaseStatsResponse)
 @cached(ttl_seconds=60, key_prefix="case_stats")
 async def get_case_stats(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> CaseStatsResponse:
-    """
-    Get case statistics overview.
-
-    Args:
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        Case statistics
-    """
+    """Get case statistics — scoped to caller's organization."""
     try:
         case_service = CaseService(db)
-        stats = await case_service.get_stats()
+        stats = await case_service.get_stats(ctx.organization_id)
 
         return CaseStatsResponse(**stats)
 

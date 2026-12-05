@@ -4,6 +4,7 @@
 # Actions: scan_target, scan_template, list_templates
 
 import json
+import re
 from typing import Any, ClassVar, Dict, List
 
 from app.tools.base.models import ToolMetadata
@@ -46,12 +47,23 @@ class NucleiTool(LocalTool):
         cmd = [self._executable_path, "-json"]
 
         if action == "scan_target":
-            severity = params.get("severity", "medium,high,critical")
-            cmd.extend(["-u", target, "-severity", severity])
+            severity = str(params.get("severity", "medium,high,critical")).strip().lower()
+            allowed_sev = {"info", "low", "medium", "high", "critical"}
+            sev_parts = [s.strip() for s in severity.split(",") if s.strip()]
+            if not sev_parts or any(s not in allowed_sev for s in sev_parts):
+                raise ValueError(f"Invalid severity filter: {severity}")
+            cmd.extend(["-u", target, "-severity", ",".join(sev_parts)])
         elif action == "scan_template":
-            template = params.get("template", "")
-            if not template:
-                raise ValueError("No template specified")
+            template = str(params.get("template", "")).strip()
+            if (
+                not template
+                or template.startswith("-")
+                or template.startswith("/")
+                or template.startswith("\\")
+                or ".." in template
+                or not re.match(r"^[a-zA-Z0-9_./\-]+$", template)
+            ):
+                raise ValueError(f"Invalid template identifier: {template}")
             cmd.extend(["-u", target, "-t", template])
         elif action == "list_templates":
             cmd = [self._executable_path, "-tl"]

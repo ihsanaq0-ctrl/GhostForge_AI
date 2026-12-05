@@ -1,7 +1,7 @@
 """Status and system information endpoints for GhostForge AI API v1."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 from fastapi import APIRouter
@@ -26,7 +26,7 @@ async def get_status() -> Dict[str, Any]:
         "version": settings.APP_VERSION,
         "environment": settings.ENVIRONMENT,
         "api_version": "v1",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "endpoints": {
             "health": "/api/v1/health",
             "status": "/api/v1/status",
@@ -64,7 +64,7 @@ async def get_info() -> Dict[str, Any]:
         "vector_db": {
             "type": "Qdrant",
         },
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 

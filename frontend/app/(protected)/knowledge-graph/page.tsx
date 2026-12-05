@@ -21,10 +21,18 @@ interface GraphLink {
 }
 
 interface EntityNode {
-  id: string;
+  entity_id?: string;
+  id?: string;
   name: string;
   entity_type: string;
   [key: string]: unknown;
+}
+
+interface RelationshipRecord {
+  relationship_id?: string;
+  source_id: string;
+  target_id: string;
+  relationship_type?: string;
 }
 
 export default function KnowledgeGraphPage() {
@@ -39,35 +47,32 @@ export default function KnowledgeGraphPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<Record<string, any>>('/api/v1/knowledge-graph/stats').catch(() => null),
+      api.get<Record<string, any>>('/api/v1/knowledge-graph/summary').catch(() => null),
       api.get<EntityNode[]>('/api/v1/knowledge-graph/entities?limit=100').catch(() => null),
-    ]).then(([statsData, entitiesData]) => {
+      api.get<RelationshipRecord[]>('/api/v1/knowledge-graph/relationships?limit=200').catch(() => null),
+    ]).then(([statsData, entitiesData, relData]) => {
       if (!statsData && !entitiesData) {
         setError('Unable to load knowledge graph data. Ensure the backend is running.');
       } else {
         if (statsData) setStats(statsData);
         if (entitiesData && Array.isArray(entitiesData)) {
-          const nodes: GraphNode[] = entitiesData.map((e: any, i: number) => ({
-            id: String(e.id || i),
-            name: e.name || e.id || `Entity ${i}`,
+          const nodes: GraphNode[] = entitiesData.map((e: EntityNode, i: number) => ({
+            id: String(e.entity_id || e.id || i),
+            name: e.name || e.entity_id || e.id || `Entity ${i}`,
             entity_type: String(e.entity_type || e.type || 'unknown'),
           }));
           setEntities(nodes);
 
-          // Generate synthetic relationships if none returned — group by type
-          const links: GraphLink[] = [];
-          const typeMap: Record<string, string[]> = {};
-          nodes.forEach((n) => {
-            const t = n.entity_type;
-            if (!typeMap[t]) typeMap[t] = [];
-            typeMap[t].push(n.id);
-          });
-          // Link entities of same type together
-          Object.values(typeMap).forEach((ids) => {
-            for (let i = 1; i < ids.length; i++) {
-              links.push({ source: ids[i - 1], target: ids[i], relationship_type: 'related' });
-            }
-          });
+          const nodeIds = new Set(nodes.map((n) => n.id));
+          const links: GraphLink[] = Array.isArray(relData)
+            ? relData
+                .filter((r) => nodeIds.has(String(r.source_id)) && nodeIds.has(String(r.target_id)))
+                .map((r) => ({
+                  source: String(r.source_id),
+                  target: String(r.target_id),
+                  relationship_type: r.relationship_type || 'related_to',
+                }))
+            : [];
           setRelationships(links);
         }
       }
@@ -131,8 +136,8 @@ export default function KnowledgeGraphPage() {
         d3.drag<SVGGElement, GraphNode>()
           .on('start', (event, d) => {
             if (!event.active) simulation.alphaTarget(0.3).restart();
-            (d as any).fx = d as any;
-            (d as any).fy = d as any;
+            (d as any).fx = (d as any).x ?? event.x;
+            (d as any).fy = (d as any).y ?? event.y;
           })
           .on('drag', (event, d) => {
             (d as any).fx = event.x;

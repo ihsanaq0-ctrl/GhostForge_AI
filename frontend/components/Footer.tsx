@@ -23,63 +23,63 @@ const Footer: React.FC = () => {
             </p>
           </div>
 
-          {/* Product Links */}
+          {/* Operations Links */}
           <div>
-            <h3 className="mb-4 font-semibold text-cyberdark-900">Product</h3>
+            <h3 className="mb-4 font-semibold text-cyberdark-900 dark:text-dark-primary">Platform</h3>
             <ul className="space-y-2 text-sm">
               <li>
                 <Link
-                  href="/features"
+                  href="/dashboard"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Features
+                  Operations Dashboard
                 </Link>
               </li>
               <li>
                 <Link
-                  href="/pricing"
+                  href="/alerts"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Pricing
+                  Alert Triage
                 </Link>
               </li>
               <li>
                 <Link
-                  href="/docs"
+                  href="/cases"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Documentation
+                  Case Management
                 </Link>
               </li>
             </ul>
           </div>
 
-          {/* Legal Links */}
+          {/* Intelligence & AI Links */}
           <div>
-            <h3 className="mb-4 font-semibold text-cyberdark-900">Legal</h3>
+            <h3 className="mb-4 font-semibold text-cyberdark-900 dark:text-dark-primary">Intelligence</h3>
             <ul className="space-y-2 text-sm">
               <li>
                 <Link
-                  href="/privacy"
+                  href="/iocs"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Privacy Policy
+                  Threat Intelligence
                 </Link>
               </li>
               <li>
                 <Link
-                  href="/terms"
+                  href="/knowledge-graph"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Terms of Service
+                  Knowledge Graph
                 </Link>
               </li>
               <li>
                 <Link
-                  href="/security"
+                  href="/audit"
                   className="transition-colors duration-200 hover:text-ghostforge-600"
                 >
-                  Security
+                  Audit Trail
                 </Link>
               </li>
             </ul>
@@ -87,13 +87,13 @@ const Footer: React.FC = () => {
 
           {/* Version & Contact */}
           <div>
-            <h3 className="mb-4 font-semibold text-cyberdark-900">Info</h3>
+            <h3 className="mb-4 font-semibold text-cyberdark-900 dark:text-dark-primary">Info</h3>
             <ul className="space-y-2 text-sm">
               <li>
                 <span className="text-cyberdark-600 dark:text-dark-muted">v{APP_VERSION}</span>
               </li>
               <li>
-                <a href="/changelog" className="transition-colors hover:text-ghostforge-600">Changelog</a>
+                <Link href="/reports" className="transition-colors hover:text-ghostforge-600">Reports</Link>
               </li>
               <li>
                 <a
@@ -108,32 +108,20 @@ const Footer: React.FC = () => {
         </div>
 
         {/* Bottom Section */}
-        <div className="mt-8 border-t border-cyberdark-200 pt-8">
+        <div className="mt-8 border-t border-cyberdark-200 dark:border-dark-muted pt-8">
           <div className="flex flex-col justify-between sm:flex-row sm:items-center">
-            <p className="text-sm text-cyberdark-600">
+            <p className="text-sm text-cyberdark-600 dark:text-dark-muted">
               © {currentYear} GhostForge AI. All rights reserved.
             </p>
             <div className="mt-4 flex space-x-4 sm:mt-0">
               <a
-                href="#"
-                className="text-cyberdark-600 transition-colors duration-200 hover:text-ghostforge-600"
-                aria-label="Twitter"
+                href="https://github.com/ihsanaq0-ctrl/GhostForge_AI"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-cyberdark-600 dark:text-dark-secondary transition-colors duration-200 hover:text-ghostforge-600"
+                aria-label="GitHub Repository"
               >
-                <span className="sr-only">Twitter</span>
-                <svg
-                  className="h-5 w-5"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path d="M6.29 18.251c7.547 0 11.675-6.253 11.675-11.675 0-.178 0-.355-.012-.53A8.348 8.348 0 0020 3.92a8.19 8.19 0 01-2.357.646 4.118 4.118 0 001.804-2.27 8.224 8.224 0 01-2.605.996 4.107 4.107 0 00-6.993 3.743 11.65 11.65 0 01-8.457-4.287 4.106 4.106 0 001.27 5.477A4.072 4.072 0 01.8 7.713v.052a4.105 4.105 0 003.292 4.022 4.095 4.095 0 01-1.853.07 4.108 4.108 0 003.834 2.85A8.233 8.233 0 010 16.407a11.616 11.616 0 006.29 1.84" />
-                </svg>
-              </a>
-              <a
-                href="#"
-                className="text-cyberdark-600 transition-colors duration-200 hover:text-ghostforge-600"
-                aria-label="GitHub"
-              >
-                <span className="sr-only">GitHub</span>
+                <span className="sr-only">GitHub Repository</span>
                 <svg
                   className="h-5 w-5"
                   fill="currentColor"

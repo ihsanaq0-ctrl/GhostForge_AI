@@ -45,7 +45,7 @@ export default function ForgotPasswordPage() {
                 Check your inbox and follow the instructions.
               </div>
               <p className="text-sm text-cyberdark-500">
-                Didn't receive it? Check your spam folder or{' '}
+                Didn&apos;t receive it? Check your spam folder or{' '}
                 <button
                   onClick={() => { setSent(false); setLoading(false); }}
                   className="font-medium text-ghostforge-600 hover:text-ghostforge-700"
@@ -64,7 +64,7 @@ export default function ForgotPasswordPage() {
           ) : (
             <>
               <p className="mb-4 text-sm text-cyberdark-500">
-                Enter your email address and we'll send you a link to reset your password.
+                Enter your email address and we&apos;ll send you a link to reset your password.
               </p>
               <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
@@ -73,8 +73,9 @@ export default function ForgotPasswordPage() {
                   </div>
                 )}
                 <div>
-                  <label className="block text-sm font-medium text-cyberdark-700 mb-1">Email</label>
+                  <label htmlFor="forgot-email" className="block text-sm font-medium text-cyberdark-700 mb-1">Email</label>
                   <input
+                    id="forgot-email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}

@@ -13,11 +13,13 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
+from app.core.config import settings
 
 
 class DFIRAgent(BaseAgent):
@@ -77,7 +79,7 @@ class DFIRAgent(BaseAgent):
             return self._build_result(
                 context=context,
                 status=ExecutionStatus.FAILED,
-                output={"error": str(e)},
+                output={"error": str(e)} if settings.DEBUG else {"error": "Agent execution failed"},
             )
 
     async def _collect_evidence(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -120,38 +122,49 @@ class DFIRAgent(BaseAgent):
                         "alert_id": alert_id,
                     })
                     result = await velociraptor.execute(req)
-                    output = result.normalized_output if hasattr(result, 'normalized_output') else {}
-                    evidence.append({artifact_type: output or {"collected": True}})
+                    status_val = result.status.value if hasattr(result.status, "value") else str(result.status)
+                    output = result.normalized_output if hasattr(result, "normalized_output") else {}
+                    if status_val == "success":
+                        evidence.append({artifact_type: output or {"collected": True}})
+                        timeline.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "event": f"Collected {artifact_type} evidence from {host}",
+                            "source": "DFIR Agent (Velociraptor)",
+                        })
+                    else:
+                        evidence.append({
+                            artifact_type: {
+                                "collected": False,
+                                "error": getattr(result, "error", None) or "Velociraptor execution failed",
+                            }
+                        })
+                        timeline.append({
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "event": f"Failed to collect {artifact_type} evidence from {host}",
+                            "source": "DFIR Agent (Velociraptor)",
+                        })
                 except Exception as e:
                     logger.warning(f"Velociraptor artifact '{artifact_type}' failed: {e}")
                     evidence.append({artifact_type: {"collected": False, "error": str(e)}})
-
-                timeline.append({
-                    "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
-                    "event": f"Collected {artifact_type} evidence from {host}",
-                    "source": "DFIR Agent (Velociraptor)",
-                })
+                    timeline.append({
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "event": f"Failed to collect {artifact_type} evidence from {host}: {e}",
+                        "source": "DFIR Agent (Velociraptor)",
+                    })
 
         except Exception as e:
-            logger.warning(f"Velociraptor not available, using fallback: {e}")
-            # Fallback: structured evidence from event data
-            event_data = parameters.get("event_data", {})
+            logger.warning(f"Velociraptor not available: {e}")
+            # Report failure honestly — no hardcoded fake data
             for artifact_type in artifacts:
-                fallback = {
-                    "processes": {"name": event_data.get("process_name", "unknown.exe"), "pid": 0},
-                    "connections": {"remote_ip": event_data.get("source_ip", "unknown"), "port": 0},
-                    "registry": {"key": "N/A", "value": "N/A"},
-                    "files": {"path": f"/tmp/artifact_{alert_id}", "size": 0},
-                }
-                evidence.append({artifact_type: fallback.get(artifact_type, {})})
+                evidence.append({artifact_type: {"collected": False, "error": "Velociraptor tool not available"}})
                 timeline.append({
-                    "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
-                    "event": f"Fallback {artifact_type} evidence from {host}",
-                    "source": "DFIR Agent (fallback)",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "event": f"Failed to collect {artifact_type} evidence from {host} — tool unavailable",
+                    "source": "DFIR Agent",
                 })
 
         timeline.append({
-            "timestamp": __import__("datetime").datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "event": f"Evidence collection completed on {host}",
             "source": "DFIR Agent",
         })
@@ -191,7 +204,7 @@ class DFIRAgent(BaseAgent):
         for host in (hosts or [previous_findings.get("source", "unknown")]):
             evidence.append({"collected": f"Forensic artifacts from {host}"})
             timeline.append({
-                "timestamp": "2026-07-08T00:05:00Z",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "event": f"DFIR investigating {host} based on SOC handoff",
                 "source": "DFIR Agent",
             })
@@ -246,5 +259,5 @@ class DFIRAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="DFIR Agent ready",
-            checked_at=datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )

@@ -1,6 +1,6 @@
 """Pydantic models for agent collaboration — handoff, task delegation, result passing."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
@@ -57,9 +57,11 @@ class CollaborativeTask(BaseModel):
     task_type: str = Field(description="Type of task (alert, investigation, threat_hunt, etc.)")
     description: str = Field(description="Task description")
     agent_names: List[str] = Field(description="Ordered list of agent names to involve")
+    organization_id: Optional[int] = Field(default=None, description="Tenant organization ID")
+    user_id: Optional[int] = Field(default=None, description="Initiating user ID")
     parameters: Dict[str, Any] = Field(default_factory=dict, description="Task parameters")
     status: str = Field(default="pending", description="Status: pending/running/completed/failed")
     results: List[AgentResult] = Field(default_factory=list, description="Agent results")
     handoff: Optional[AgentHandoff] = Field(default=None, description="Accumulated handoff data")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     completed_at: Optional[datetime] = Field(default=None)

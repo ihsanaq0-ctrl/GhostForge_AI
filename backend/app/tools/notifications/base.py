@@ -5,12 +5,12 @@ Extends BaseTool with a common send interface.
 
 import logging
 from abc import abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
 
-from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolMetadata
+from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolHealthReport, ToolMetadata
 from app.tools.base.tool import BaseTool
 from app.tools.base.types import ExecutionStatus
 
@@ -70,7 +70,7 @@ class BaseNotificationTool(BaseTool):
         Returns:
             ToolExecutionResult with delivery info
         """
-        started_at = datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         self._mark_busy(str(request.tool_execution_id))
 
         if not self._config_ok:
@@ -135,7 +135,7 @@ class BaseNotificationTool(BaseTool):
                 status=ToolStatus.READY,
                 checks={"configured": False},
                 message=self._config_message,
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )
 
         try:
@@ -147,7 +147,7 @@ class BaseNotificationTool(BaseTool):
                 status=ToolStatus.READY if healthy else ToolStatus.ERROR,
                 checks={"configured": True, "reachable": healthy},
                 message=details.get("message", "ok"),
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )
         except Exception as e:
             return ToolHealthReport(
@@ -156,5 +156,5 @@ class BaseNotificationTool(BaseTool):
                 status=ToolStatus.ERROR,
                 checks={"configured": True, "reachable": False},
                 message=str(e),
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )

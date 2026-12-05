@@ -22,14 +22,14 @@ spec:
     spec:
       containers:
         - name: qdrant
-          image: qdrant/qdrant:v1.7.3
+          image: qdrant/qdrant:v1.7.4
           ports:
             - containerPort: 6333
               protocol: TCP
-              name: grpc
+              name: http
             - containerPort: 6334
               protocol: TCP
-              name: http
+              name: grpc
           resources:
             requests:
               cpu: "1"
@@ -42,14 +42,14 @@ spec:
               mountPath: /qdrant/storage
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: 6333
             initialDelaySeconds: 30
             periodSeconds: 15
             timeoutSeconds: 5
           readinessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: 6333
             initialDelaySeconds: 10
             periodSeconds: 5
@@ -72,11 +72,11 @@ spec:
     - port: 6333
       targetPort: 6333
       protocol: TCP
-      name: grpc
+      name: http
     - port: 6334
       targetPort: 6334
       protocol: TCP
-      name: http
+      name: grpc
   selector:
     app.kubernetes.io/name: ghostforge-qdrant
   clusterIP: None

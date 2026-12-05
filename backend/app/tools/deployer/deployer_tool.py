@@ -10,8 +10,10 @@
 #   list            — List all active deployments
 #   logs            — Get recent logs from a deployed container
 
+from datetime import datetime as dt, timezone
 from typing import Any, ClassVar, Dict, List
 
+from app.core.config import settings
 from app.services.deployer import get_deployer
 from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolMetadata, ToolHealthReport
 from app.tools.base.tool import BaseTool
@@ -40,9 +42,14 @@ class DeployerTool(BaseTool):
         self._deployer = get_deployer()
 
     async def initialize(self) -> None:
-        """Initialize the DeployerTool."""
+        """Initialize the DeployerTool only when UNSAFE_FEATURES_ENABLED is True."""
+        if not settings.UNSAFE_FEATURES_ENABLED:
+            self._config_ok = False
+            self._logger.info("DeployerTool disabled — UNSAFE_FEATURES_ENABLED=False")
+            return
         try:
             await self._deployer.start()
+            self._config_ok = True
             self._logger.info("DeployerTool initialized")
         except Exception as e:
             self._logger.warning(f"Docker not available — deployer disabled: {e}")
@@ -50,21 +57,27 @@ class DeployerTool(BaseTool):
     async def execute(self, request: ToolExecutionRequest) -> ToolExecutionResult:
         """Execute a deployer action."""
         from datetime import datetime as dt
-        started_at = dt.utcnow()
+        started_at = dt.now(timezone.utc)
         self._mark_busy(str(request.tool_execution_id))
 
         try:
-            self._validate_action(request.action)
-        except ValueError as e:
-            result = self._build_result(request, ExecutionStatus.FAILED, error=str(e), started_at=started_at)
-            self._mark_ready()
-            return result
+            if not settings.UNSAFE_FEATURES_ENABLED:
+                return self._build_result(
+                    request,
+                    ExecutionStatus.FAILED,
+                    error="DeployerTool is disabled until UNSAFE_FEATURES_ENABLED is true.",
+                    started_at=started_at,
+                )
 
-        action = request.action
-        params = request.parameters
-        service = params.get("service", params.get("name", ""))
+            try:
+                self._validate_action(request.action)
+            except ValueError as e:
+                return self._build_result(request, ExecutionStatus.FAILED, error=str(e), started_at=started_at)
 
-        try:
+            action = request.action
+            params = request.parameters
+            service = params.get("service", params.get("name", ""))
+
             if action == "deploy":
                 if not service:
                     raise ValueError("No service specified. Usage: deploy(name='wazuh')")
@@ -135,6 +148,8 @@ class DeployerTool(BaseTool):
                 error=str(e),
                 started_at=started_at,
             )
+        finally:
+            self._mark_ready()
 
     async def health_check(self) -> "ToolHealthReport":
         """Check Docker daemon is reachable."""
@@ -146,7 +161,7 @@ class DeployerTool(BaseTool):
             status=ToolStatus.READY if health.get("healthy") else ToolStatus.ERROR,
             checks={"docker_ping": health.get("healthy", False)},
             message=health.get("docker_version", "Docker not available"),
-            checked_at=dt.utcnow(),
+            checked_at=dt.now(timezone.utc),
         )
 
     def _build_result(
@@ -155,7 +170,7 @@ class DeployerTool(BaseTool):
         error: str = None, started_at: Any = None,
     ) -> ToolExecutionResult:
         from datetime import datetime as dt
-        completed = dt.utcnow()
+        completed = dt.now(timezone.utc)
         duration = int((completed - started_at).total_seconds() * 1000) if started_at else 0
         return ToolExecutionResult(
             tool_execution_id=request.tool_execution_id,

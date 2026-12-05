@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.orchestrator.base.models import (
     ExecutionPlan,
@@ -20,12 +20,11 @@ class SubmitTaskRequest(BaseModel):
     task_type: TaskType
     title: str = Field(min_length=1, max_length=256)
     description: str = Field(max_length=2048)
-    organization_id: Optional[UUID] = None
     priority: int = Field(ge=0, le=100, default=50)
+    organization_id: Optional[int] = None
     context: Dict[str, Any] = Field(default_factory=dict)
 
-    class Config:
-        use_enum_values = False
+    model_config = ConfigDict(use_enum_values=False)
 
 
 class TaskStatusResponse(BaseModel):
@@ -37,8 +36,28 @@ class TaskStatusResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        use_enum_values = False
+    model_config = ConfigDict(use_enum_values=False)
+
+
+class TaskListItem(BaseModel):
+    """Summary entry for task list responses."""
+
+    task_id: UUID
+    status: TaskStatus
+    task_type: TaskType
+    title: str
+    target: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(use_enum_values=False)
+
+
+class TaskListResponse(BaseModel):
+    """Paginated/filtered list of orchestration tasks."""
+
+    tasks: List[TaskListItem]
+    total: int
 
 
 class TaskResultResponse(BaseModel):
@@ -56,8 +75,7 @@ class TaskResultResponse(BaseModel):
     memory_ids: List[UUID]
     completed_at: datetime
 
-    class Config:
-        use_enum_values = False
+    model_config = ConfigDict(use_enum_values=False)
 
 
 class OrchestratorStatsResponse(BaseModel):

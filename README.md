@@ -72,8 +72,8 @@ GhostForge AI is not:
 | --- | --- |
 | Backend API | FastAPI |
 | Frontend UI | Next.js |
-| AI orchestration | LangGraph |
-| Agent framework | CrewAI |
+| AI orchestration | Custom (BaseAgent + AgentRegistry) — LangGraph under evaluation for future stateful workflows |
+| Agent framework | Custom (BaseAgent + AgentRegistry) — CrewAI under evaluation for future role-based agents |
 | Database | PostgreSQL |
 | Cache and queue | Redis |
 | Vector database | Qdrant |

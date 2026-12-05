@@ -136,10 +136,10 @@ class CollectionManager:
             collection_info = await self._client.get_collection(name)
             return {
                 "collection": name,
-                "points_count": collection_info.points_count,
-                "vectors_count": collection_info.vectors_count,
-                "indexed_vectors_count": collection_info.indexed_vectors_count,
-                "segment_count": len(collection_info.config.params.segment_config.vector_data),
+                "points_count": getattr(collection_info, "points_count", 0),
+                "vectors_count": getattr(collection_info, "vectors_count", None),
+                "indexed_vectors_count": getattr(collection_info, "indexed_vectors_count", 0),
+                "segment_count": getattr(collection_info, "segments_count", 0) or 0,
                 "healthy": True,
             }
         except Exception as e:

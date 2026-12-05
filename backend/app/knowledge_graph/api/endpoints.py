@@ -21,7 +21,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.dependencies import get_current_user
+from app.dependencies import get_auth_context
+from app.dependencies.auth import AuthContext, resolve_org_scope
 from app.knowledge_graph.base.models import (
     EntityNode,
     EntityType,
@@ -29,7 +30,6 @@ from app.knowledge_graph.base.models import (
     GraphQuery,
     GraphResult,
     Relationship,
-    RelationshipType,
     Subgraph,
 )
 from app.knowledge_graph.base.store import GraphStore
@@ -72,11 +72,8 @@ def get_graph_rag() -> GraphRAGEnhancer:
     return _graph_rag
 
 
-def init_graph_components() -> None:
-    """Initialize knowledge graph components (call from app startup).
-
-    Loads persisted data from disk if available.
-    """
+async def init_graph_components_async() -> None:
+    """Initialize knowledge graph components safely inside FastAPI's running loop."""
     global _graph_store, _traversal_engine, _graph_rag
 
     if _graph_store is not None:
@@ -84,18 +81,45 @@ def init_graph_components() -> None:
         return
 
     _graph_store = GraphStore()
-
-    # Load checkpoint from disk (non-blocking, best-effort)
-    import asyncio
     try:
-        asyncio.get_event_loop().run_until_complete(
-            _graph_store.load_from_disk()
-        )
+        await _graph_store.load_from_disk()
     except Exception as e:
         logger.warning("Knowledge graph checkpoint load skipped", extra={"error": str(e)})
 
     _traversal_engine = GraphTraversalEngine(_graph_store)
     _graph_rag = GraphRAGEnhancer(_graph_store, _traversal_engine)
+
+    logger.info(
+        "Knowledge graph components initialized",
+        extra={
+            "store": "GraphStore",
+            "traversal": "GraphTraversalEngine",
+            "graph_rag": "GraphRAGEnhancer",
+        },
+    )
+
+
+def init_graph_components() -> None:
+    """Initialize knowledge graph components synchronously (legacy helper)."""
+    global _graph_store, _traversal_engine, _graph_rag
+
+    if _graph_store is not None:
+        logger.info("Knowledge graph components already initialized")
+        return
+
+    _graph_store = GraphStore()
+    _traversal_engine = GraphTraversalEngine(_graph_store)
+    _graph_rag = GraphRAGEnhancer(_graph_store, _traversal_engine)
+
+    import asyncio
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(_graph_store.load_from_disk())
+    except RuntimeError:
+        try:
+            asyncio.run(_graph_store.load_from_disk())
+        except Exception as e:
+            logger.warning("Knowledge graph checkpoint load skipped", extra={"error": str(e)})
 
     logger.info(
         "Knowledge graph components initialized",
@@ -115,17 +139,12 @@ def init_graph_components() -> None:
 @router.post("/entities", response_model=EntityNode, status_code=201)
 async def create_entity(
     entity: EntityNode,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> EntityNode:
-    """Create a new entity node in the knowledge graph.
-
-    Args:
-        entity: Entity data to create.
-
-    Returns:
-        The created entity with assigned UUID.
-    """
+    """Create a new entity node in the knowledge graph scoped to caller's org."""
+    org_id = str(resolve_org_scope(ctx, require_org=True))
+    entity = entity.model_copy(update={"organization_id": org_id})
     stored = store.add_node(entity)
     logger.info(
         "Entity created",
@@ -133,6 +152,7 @@ async def create_entity(
             "entity_id": str(stored.entity_id),
             "entity_type": stored.entity_type.value,
             "name": stored.name,
+            "organization_id": org_id,
         },
     )
     return stored
@@ -141,29 +161,21 @@ async def create_entity(
 @router.get("/entities/{entity_id}", response_model=EntityNode)
 async def get_entity(
     entity_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> EntityNode:
-    """Get an entity by ID.
-
-    Args:
-        entity_id: UUID of the entity.
-
-    Returns:
-        EntityNode if found.
-
-    Raises:
-        HTTPException 404: If entity not found.
-    """
+    """Get an entity by ID within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
     entity = store.get_node(entity_id)
-    if entity is None:
+    if entity is None or (org_str is not None and entity.organization_id != org_str):
         raise HTTPException(status_code=404, detail=f"Entity {entity_id} not found")
     return entity
 
 
 @router.get("/entities", response_model=List[EntityNode])
 async def list_entities(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     query_text: str = Query("", description="Search text (matches name/description)"),
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
     tag: Optional[str] = Query(None, description="Filter by tag"),
@@ -173,20 +185,9 @@ async def list_entities(
     offset: int = Query(0, ge=0),
     store: GraphStore = Depends(get_graph_store),
 ) -> List[EntityNode]:
-    """Search/list entities in the knowledge graph.
-
-    Args:
-        query_text: Text search against name/description.
-        entity_type: Optional entity type filter.
-        tag: Optional tag filter.
-        min_confidence: Minimum confidence threshold.
-        min_importance: Minimum importance threshold.
-        limit: Max results (1-200).
-        offset: Pagination offset.
-
-    Returns:
-        List of matching EntityNodes.
-    """
+    """Search/list entities in the knowledge graph scoped to caller's org."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
     entity_types: Optional[List[EntityType]] = None
     if entity_type:
         try:
@@ -204,6 +205,7 @@ async def list_entities(
     gq = GraphQuery(
         query_text=query_text,
         entity_types=entity_types,
+        organization_id=org_str,
         tags=tags,
         min_confidence=min_confidence,
         min_importance=min_importance,
@@ -217,16 +219,16 @@ async def list_entities(
 @router.delete("/entities/{entity_id}", status_code=204, response_model=None)
 async def delete_entity(
     entity_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     cascade: bool = Query(False, description="Cascade delete relationships"),
     store: GraphStore = Depends(get_graph_store),
 ) -> None:
-    """Delete an entity.
-
-    Args:
-        entity_id: UUID of the entity to delete.
-        cascade: If True, also deletes all incident relationships.
-    """
+    """Delete an entity within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    entity = store.get_node(entity_id)
+    if entity is None or (org_str is not None and entity.organization_id != org_str):
+        raise HTTPException(status_code=404, detail=f"Entity {entity_id} not found")
     deleted = store.delete_node(entity_id, cascade=cascade)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Entity {entity_id} not found")
@@ -240,32 +242,25 @@ async def delete_entity(
 @router.post("/relationships", response_model=Relationship, status_code=201)
 async def create_relationship(
     rel: Relationship,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> Relationship:
-    """Create a relationship between two entities.
-
-    Args:
-        rel: Relationship data (source_id, target_id, type, weight).
-
-    Returns:
-        The created relationship.
-
-    Raises:
-        HTTPException 400: If source or target entity doesn't exist.
-    """
-    # Validate both entities exist
-    if store.get_node(rel.source_id) is None:
+    """Create a relationship between two entities in the caller's organization."""
+    org_str = str(resolve_org_scope(ctx, require_org=True))
+    src = store.get_node(rel.source_id)
+    if src is None or src.organization_id != org_str:
         raise HTTPException(
-            status_code=400,
+            status_code=404,
             detail=f"Source entity {rel.source_id} not found",
         )
-    if store.get_node(rel.target_id) is None:
+    tgt = store.get_node(rel.target_id)
+    if tgt is None or tgt.organization_id != org_str:
         raise HTTPException(
-            status_code=400,
+            status_code=404,
             detail=f"Target entity {rel.target_id} not found",
         )
 
+    rel = rel.model_copy(update={"organization_id": org_str})
     stored = store.add_relationship(rel)
     logger.info(
         "Relationship created",
@@ -274,20 +269,36 @@ async def create_relationship(
             "source": str(stored.source_id),
             "target": str(stored.target_id),
             "type": stored.relationship_type.value,
+            "organization_id": org_str,
         },
     )
     return stored
 
 
+@router.get("/relationships", response_model=List[Relationship])
+async def list_relationships(
+    ctx: AuthContext = Depends(get_auth_context),
+    limit: int = Query(200, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    store: GraphStore = Depends(get_graph_store),
+) -> List[Relationship]:
+    """List relationships within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    return store.list_relationships(organization_id=org_str, limit=limit, offset=offset)
+
+
 @router.get("/relationships/{rel_id}", response_model=Relationship)
 async def get_relationship(
     rel_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> Relationship:
-    """Get a relationship by ID."""
+    """Get a relationship by ID within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
     rel = store.get_relationship(rel_id)
-    if rel is None:
+    if rel is None or (org_str is not None and rel.organization_id != org_str):
         raise HTTPException(status_code=404, detail=f"Relationship {rel_id} not found")
     return rel
 
@@ -295,10 +306,15 @@ async def get_relationship(
 @router.delete("/relationships/{rel_id}", status_code=204, response_model=None)
 async def delete_relationship(
     rel_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> None:
-    """Delete a relationship."""
+    """Delete a relationship within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    rel = store.get_relationship(rel_id)
+    if rel is None or (org_str is not None and rel.organization_id != org_str):
+        raise HTTPException(status_code=404, detail=f"Relationship {rel_id} not found")
     deleted = store.delete_relationship(rel_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Relationship {rel_id} not found")
@@ -312,23 +328,17 @@ async def delete_relationship(
 @router.get("/neighbors/{entity_id}", response_model=Subgraph)
 async def get_neighbors(
     entity_id: UUID,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     max_depth: int = Query(1, ge=1, le=10),
     strategy_name: str = Query("bfs", description="Traversal strategy"),
     store: GraphStore = Depends(get_graph_store),
     engine: GraphTraversalEngine = Depends(get_traversal_engine),
 ) -> Subgraph:
-    """Get the neighborhood of an entity.
-
-    Args:
-        entity_id: Center entity.
-        max_depth: How many hops to traverse (1-10).
-        strategy_name: bfs, dfs, weighted_bfs, key_path, community.
-
-    Returns:
-        Subgraph of nearby entities and relationships.
-    """
-    if store.get_node(entity_id) is None:
+    """Get the neighborhood of an entity within the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    node = store.get_node(entity_id)
+    if node is None or (org_str is not None and node.organization_id != org_str):
         raise HTTPException(status_code=404, detail=f"Entity {entity_id} not found")
 
     try:
@@ -339,46 +349,60 @@ async def get_neighbors(
             detail=f"Invalid strategy: {strategy_name}. Valid: {[s.value for s in TraversalStrategy]}",
         )
 
-    gq = GraphQuery(query_text="", max_depth=max_depth, limit=100)
-    result = await engine.query(gq, strategy=strategy)
+    if strategy == TraversalStrategy.BFS:
+        return store.get_neighbors(
+            entity_id, max_depth=max_depth, organization_id=org_str
+        )
 
+    gq = GraphQuery(
+        query_text=node.name,
+        root_entity_id=entity_id,
+        organization_id=org_str,
+        max_depth=max_depth,
+        limit=100,
+    )
+    result = await engine.query(gq, strategy=strategy)
     return result.subgraph
 
 
 @router.post("/traverse", response_model=GraphResult)
 async def traverse_graph(
     query: GraphQuery,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     strategy: TraversalStrategy = Query(
         TraversalStrategy.BFS, description="Traversal strategy"
     ),
     engine: GraphTraversalEngine = Depends(get_traversal_engine),
 ) -> GraphResult:
-    """Execute a graph traversal with the given query and strategy.
-
-    Supports BFS, DFS, weighted BFS, shortest path, all paths,
-    community detection, and key path strategies.
-    """
-    result = await engine.query(query, strategy=strategy)
-    return result
+    """Execute a graph traversal scoped to the caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    scoped_query = query.model_copy(update={"organization_id": org_str})
+    return await engine.query(scoped_query, strategy=strategy)
 
 
 @router.post("/shortest-path", response_model=Optional[GraphPath])
 async def shortest_path(
     source_id: UUID = Query(..., description="Source entity ID"),
     target_id: UUID = Query(..., description="Target entity ID"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     max_depth: int = Query(10, ge=1, le=20),
     engine: GraphTraversalEngine = Depends(get_traversal_engine),
     store: GraphStore = Depends(get_graph_store),
 ) -> Optional[GraphPath]:
-    """Find the shortest weighted path between two entities."""
-    if store.get_node(source_id) is None:
+    """Find the shortest weighted path between two entities in caller's org."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    src = store.get_node(source_id)
+    if src is None or (org_str is not None and src.organization_id != org_str):
         raise HTTPException(status_code=404, detail=f"Source entity {source_id} not found")
-    if store.get_node(target_id) is None:
+    tgt = store.get_node(target_id)
+    if tgt is None or (org_str is not None and tgt.organization_id != org_str):
         raise HTTPException(status_code=404, detail=f"Target entity {target_id} not found")
 
-    path = await engine.find_shortest_path(source_id, target_id, max_depth)
+    path = await engine.find_shortest_path(
+        source_id, target_id, max_depth, organization_id=org_str
+    )
     if path is None:
         raise HTTPException(
             status_code=404,
@@ -396,28 +420,25 @@ async def shortest_path(
 async def enrich_retrieval(
     query_text: str = Query(..., description="Original search query"),
     max_depth: int = Query(2, ge=1, le=5),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     graph_rag: GraphRAGEnhancer = Depends(get_graph_rag),
 ) -> Dict[str, Any]:
-    """Enrich a text query with knowledge graph context.
-
-    Performs a semantic search and augments results with
-    related graph entities and relationships.
-
-    Args:
-        query_text: The original search query.
-        max_depth: Graph traversal depth.
-
-    Returns:
-        Dict with original + enriched graph context.
-    """
+    """Enrich a text query with knowledge graph context scoped by organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
     try:
+        from app.dependencies import get_memory_manager
         from app.rag.retrieval.retriever import MemoryRetriever
 
-        retriever = MemoryRetriever(memory_manager=None)  # type: ignore
-        result = await retriever.retrieve_relevant_memories(query_text)
+        memory_manager = await get_memory_manager()
+        retriever = MemoryRetriever(memory_manager=memory_manager)
+        result = await retriever.retrieve_relevant_memories(
+            query_text, organization_id=org_str
+        )
 
-        enriched = await graph_rag.enrich(result, max_depth=max_depth)
+        enriched = await graph_rag.enrich(
+            result, max_depth=max_depth, organization_id=org_str
+        )
         return {
             "records_count": len(result.records),
             "graph_nodes": enriched.graph_node_count,
@@ -436,17 +457,22 @@ async def enrich_retrieval(
 # ======================================================================
 
 
-@router.get("/stats")
+@router.get("/summary")
 async def graph_stats(
+    ctx: AuthContext = Depends(get_auth_context),
     store: GraphStore = Depends(get_graph_store),
 ) -> Dict[str, Any]:
-    """Get knowledge graph statistics."""
-    return store.get_stats()
+    """Get knowledge graph statistics scoped to caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    org_str = str(org_id) if org_id is not None else None
+    return store.get_stats(organization_id=org_str)
 
 
 @router.get("/health")
 async def health_check(
+    ctx: AuthContext = Depends(get_auth_context),
     engine: GraphTraversalEngine = Depends(get_traversal_engine),
 ) -> dict:
     """Health check for the knowledge graph system."""
+    resolve_org_scope(ctx, require_org=False)
     return await engine.health_check()

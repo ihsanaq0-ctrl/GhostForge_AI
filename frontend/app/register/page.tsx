@@ -71,8 +71,9 @@ export default function RegisterPage() {
             )}
 
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">Full Name</label>
+              <label htmlFor="register-full-name" className="block text-sm font-medium text-cyberdark-700 mb-1">Full Name</label>
               <input
+                id="register-full-name"
                 type="text"
                 value={form.full_name}
                 onChange={updateField('full_name')}
@@ -83,8 +84,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">Email</label>
+              <label htmlFor="register-email" className="block text-sm font-medium text-cyberdark-700 mb-1">Email</label>
               <input
+                id="register-email"
                 type="email"
                 value={form.email}
                 onChange={updateField('email')}
@@ -95,8 +97,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">Username</label>
+              <label htmlFor="register-username" className="block text-sm font-medium text-cyberdark-700 mb-1">Username</label>
               <input
+                id="register-username"
                 type="text"
                 value={form.username}
                 onChange={updateField('username')}
@@ -107,8 +110,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">Password</label>
+              <label htmlFor="register-password" className="block text-sm font-medium text-cyberdark-700 mb-1">Password</label>
               <input
+                id="register-password"
                 type="password"
                 value={form.password}
                 onChange={updateField('password')}
@@ -119,8 +123,9 @@ export default function RegisterPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">Confirm Password</label>
+              <label htmlFor="register-confirm-password" className="block text-sm font-medium text-cyberdark-700 mb-1">Confirm Password</label>
               <input
+                id="register-confirm-password"
                 type="password"
                 value={form.confirmPassword}
                 onChange={updateField('confirmPassword')}

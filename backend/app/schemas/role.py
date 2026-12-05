@@ -3,7 +3,7 @@
 from typing import Optional, List
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PermissionBase(BaseModel):
@@ -27,8 +27,7 @@ class PermissionResponse(PermissionBase):
     id: int
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RoleBase(BaseModel):
@@ -60,8 +59,7 @@ class RoleResponse(RoleBase):
     is_default: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RoleDetailResponse(RoleResponse):
@@ -98,8 +96,7 @@ class OrganizationRoleResponse(OrganizationRoleBase):
     role_id: int
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrganizationRoleDetailResponse(OrganizationRoleResponse):

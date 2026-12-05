@@ -64,10 +64,10 @@ class TestCaseEndpoints:
         # Create test cases
         case_service = CaseService(db)
         await case_service.create_case(
-            {"title": "Case 1", "severity": "high"}, created_by=1
+            {"title": "Case 1", "severity": "high", "organization_id": 1}, created_by=1
         )
         await case_service.create_case(
-            {"title": "Case 2", "severity": "critical"}, created_by=1
+            {"title": "Case 2", "severity": "critical", "organization_id": 1}, created_by=1
         )
 
         response = await client.get(
@@ -96,9 +96,9 @@ class TestCaseEndpoints:
 
         # Create cases with different statuses
         case1, _ = await case_service.create_case(
-            {"title": "Active Case", "severity": "high"}, created_by=1
+            {"title": "Active Case", "severity": "high", "organization_id": 1}, created_by=1
         )
-        await case_service.update_case_status(case1.id, "resolved", actor_id=1)
+        await case_service.update_case_status(case1.id, "resolved", actor_id=1, organization_id=1)
 
         response = await client.get(
             "/api/v1/cases?status=resolved",
@@ -119,7 +119,7 @@ class TestCaseEndpoints:
         """Test getting case detail with all related data."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Detail Test Case", "severity": "medium"}, created_by=1
+            {"title": "Detail Test Case", "severity": "medium", "organization_id": 1}, created_by=1
         )
 
         response = await client.get(
@@ -159,7 +159,7 @@ class TestCaseEndpoints:
         """Test updating case status."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Status Update Test", "severity": "high"}, created_by=1
+            {"title": "Status Update Test", "severity": "high", "organization_id": 1}, created_by=1
         )
 
         response = await client.patch(
@@ -181,7 +181,7 @@ class TestCaseEndpoints:
         """Test invalid status transition is rejected."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Invalid Transition Test", "severity": "medium"}, created_by=1
+            {"title": "Invalid Transition Test", "severity": "medium", "organization_id": 1}, created_by=1
         )
 
         # Try to jump from new to resolved (not allowed directly)
@@ -204,7 +204,7 @@ class TestCaseEndpoints:
         """Test linking an alert to a case."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Alert Linking Test", "severity": "high"}, created_by=1
+            {"title": "Alert Linking Test", "severity": "high", "organization_id": 1}, created_by=1
         )
 
         alert_id = test_alerts[0].id
@@ -232,7 +232,7 @@ class TestCaseEndpoints:
         """Test adding an investigation note to a case."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Note Test Case", "severity": "low"}, created_by=1
+            {"title": "Note Test Case", "severity": "low", "organization_id": 1}, created_by=1
         )
 
         response = await client.post(
@@ -259,11 +259,11 @@ class TestCaseEndpoints:
         """Test getting case timeline."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Timeline Test Case", "severity": "medium"}, created_by=1
+            {"title": "Timeline Test Case", "severity": "medium", "organization_id": 1}, created_by=1
         )
 
         # Update status to generate timeline entries
-        await case_service.update_case_status(case.id, "investigating", actor_id=1)
+        await case_service.update_case_status(case.id, "investigating", actor_id=1, organization_id=1)
 
         response = await client.get(
             f"/api/v1/cases/{case.id}/timeline?page=1&limit=50",
@@ -287,7 +287,7 @@ class TestCaseEndpoints:
         """Test registering evidence on a case."""
         case_service = CaseService(db)
         case, _ = await case_service.create_case(
-            {"title": "Evidence Test Case", "severity": "high"}, created_by=1
+            {"title": "Evidence Test Case", "severity": "high", "organization_id": 1}, created_by=1
         )
 
         response = await client.post(
@@ -319,11 +319,11 @@ class TestCaseEndpoints:
         """Test getting case statistics."""
         case_service = CaseService(db)
         await case_service.create_case(
-            {"title": "Stats Case", "severity": "critical"}, created_by=1
+            {"title": "Stats Case", "severity": "critical", "organization_id": 1}, created_by=1
         )
 
         response = await client.get(
-            "/api/v1/cases/stats/overview",
+            "/api/v1/cases/summary",
             headers={"Authorization": f"Bearer {access_token}"},
         )
 
@@ -345,7 +345,7 @@ class TestCaseService:
 
         # Invalid severity
         case, error = await service.create_case(
-            {"title": "Test", "severity": "invalid"}, created_by=1
+            {"title": "Test", "severity": "invalid", "organization_id": 1}, created_by=1
         )
         assert case is None
         assert error is not None
@@ -354,21 +354,21 @@ class TestCaseService:
         """Test CaseService status transition validation."""
         service = CaseService(db)
         case, _ = await service.create_case(
-            {"title": "Status Test", "severity": "medium"}, created_by=1
+            {"title": "Status Test", "severity": "medium", "organization_id": 1}, created_by=1
         )
 
         # Valid transition: new → investigating
-        result, error = await service.update_case_status(case.id, "investigating", actor_id=1)
+        result, error = await service.update_case_status(case.id, "investigating", actor_id=1, organization_id=1)
         assert result is not None
         assert result.status == CaseStatus.INVESTIGATING
 
         # Valid transition: investigating → resolved
-        result, error = await service.update_case_status(case.id, "resolved", actor_id=1)
+        result, error = await service.update_case_status(case.id, "resolved", actor_id=1, organization_id=1)
         assert result is not None
         assert result.status == CaseStatus.RESOLVED
 
         # Invalid transition: resolved → investigating (terminal state)
-        result, error = await service.update_case_status(case.id, "investigating", actor_id=1)
+        result, error = await service.update_case_status(case.id, "investigating", actor_id=1, organization_id=1)
         assert result is None
         assert error is not None
         assert "Invalid status transition" in error
@@ -380,7 +380,7 @@ class TestCaseService:
 
         # Create a case
         case, _ = await service.create_case(
-            {"title": "Link Test", "severity": "high"}, created_by=1
+            {"title": "Link Test", "severity": "high", "organization_id": 1}, created_by=1
         )
 
         # Link alert

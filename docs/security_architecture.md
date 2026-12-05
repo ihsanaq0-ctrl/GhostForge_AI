@@ -250,7 +250,7 @@ Sandboxed execution requirements:
 - Allowlist network destinations when needed.
 - Per-tool security profile.
 
-High-risk future option:
+Roadmap (not yet implemented):
 
 - Firecracker microVMs.
 - gVisor.

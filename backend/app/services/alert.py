@@ -3,7 +3,7 @@
 import logging
 import hashlib
 from typing import List, Optional, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ class AlertService:
     async def ingest_alerts(
         self,
         alerts_data: List[Dict[str, Any]],
+        organization_id: int,
     ) -> Dict[str, Any]:
         """
         Ingest bulk alerts from external source.
@@ -58,7 +59,7 @@ class AlertService:
             - processing_status: string ("completed" | "partial_error")
         """
         ingestion_id = hashlib.sha256(
-            f"{datetime.utcnow().isoformat()}".encode()
+            f"{datetime.now(timezone.utc).isoformat()}".encode()
         ).hexdigest()[:12]
 
         ingested = 0
@@ -71,7 +72,7 @@ class AlertService:
                 # Extract and validate required fields
                 source = alert_data.get("source", "unknown")
                 source_id = alert_data.get("source_id", str(ingestion_id))
-                event_timestamp = alert_data.get("timestamp", datetime.utcnow().isoformat())
+                event_timestamp = alert_data.get("timestamp", datetime.now(timezone.utc).isoformat())
                 title = alert_data.get("title", "Untitled Alert")
                 description = alert_data.get("description", "")
                 severity = self._parse_severity(alert_data.get("severity", "medium"))
@@ -82,8 +83,8 @@ class AlertService:
                 # Calculate alert hash for deduplication
                 alert_hash = calculate_alert_hash(source, source_id, event_timestamp)
 
-                # Check for duplicate
-                existing = await self.alert_repo.get_by_hash(alert_hash)
+                # Check for duplicate (scoped to organization)
+                existing = await self.alert_repo.get_by_hash(alert_hash, organization_id)
                 if existing:
                     logger.debug(f"Alert duplicate detected: {alert_hash}")
                     duplicates += 1
@@ -104,6 +105,7 @@ class AlertService:
                     "confidence": 50,  # Default confidence
                     "event_timestamp": event_timestamp,
                     "is_false_positive": False,
+                    "organization_id": organization_id,
                 })
 
                 # Add MITRE mappings if provided
@@ -115,6 +117,7 @@ class AlertService:
                             "technique_id": technique_id,
                             "technique_name": self._get_technique_name(technique_id),
                             "confidence": 70,
+                            "organization_id": organization_id,
                         })
 
                 ingested += 1
@@ -165,6 +168,7 @@ class AlertService:
         self,
         alert_id: int,
         new_status: AlertStatus,
+        organization_id: int,
     ) -> Optional[Alert]:
         """
         Update alert status with validation.
@@ -172,12 +176,13 @@ class AlertService:
         Args:
             alert_id: Alert ID
             new_status: New status
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Updated alert or None if not found
         """
         # Validate status transition
-        alert = await self.alert_repo.read(alert_id)
+        alert = await self.alert_repo.get_with_details(alert_id, organization_id)
         if not alert:
             return None
 
@@ -210,6 +215,7 @@ class AlertService:
         alert_id: int,
         author_id: int,
         content: str,
+        organization_id: int,
         note_type: str = "investigation",
     ) -> Optional[Alert]:
         """
@@ -219,12 +225,13 @@ class AlertService:
             alert_id: Alert ID
             author_id: User ID of note author
             content: Note content
+            organization_id: Organization ID for tenant isolation
             note_type: Type of note (investigation, technical, action)
 
         Returns:
             Updated alert
         """
-        alert = await self.alert_repo.read(alert_id)
+        alert = await self.alert_repo.get_with_details(alert_id, organization_id)
         if not alert:
             return None
 
@@ -234,6 +241,7 @@ class AlertService:
             "author_id": author_id,
             "content": content,
             "note_type": note_type,
+            "organization_id": organization_id,
         })
 
         logger.info(
@@ -241,12 +249,13 @@ class AlertService:
             extra={"alert_id": alert_id, "author_id": author_id},
         )
 
-        return await self.alert_repo.get_with_details(alert_id)
+        return await self.alert_repo.get_with_details(alert_id, organization_id)
 
     async def mark_false_positive(
         self,
         alert_id: int,
         reason: str,
+        organization_id: int,
         feedback: Optional[str] = None,
     ) -> Optional[Alert]:
         """
@@ -255,27 +264,35 @@ class AlertService:
         Args:
             alert_id: Alert ID
             reason: FP reason
+            organization_id: Organization ID for tenant isolation
             feedback: Optional feedback for ML training
 
         Returns:
             Updated alert
         """
+        # Verify alert belongs to the organization
+        alert = await self.alert_repo.get_with_details(alert_id, organization_id)
+        if not alert:
+            return None
+
         return await self.alert_repo.mark_false_positive(alert_id, reason, feedback)
 
-    async def get_alert_detail(self, alert_id: int) -> Optional[Alert]:
+    async def get_alert_detail(self, alert_id: int, organization_id: int) -> Optional[Alert]:
         """
         Get alert with all related data.
 
         Args:
             alert_id: Alert ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Alert with joined notes and MITRE mappings
         """
-        return await self.alert_repo.get_with_details(alert_id)
+        return await self.alert_repo.get_with_details(alert_id, organization_id)
 
     async def get_alerts(
         self,
+        organization_id: int,
         severity: Optional[str] = None,
         source: Optional[str] = None,
         status: Optional[str] = None,
@@ -287,6 +304,7 @@ class AlertService:
         Get alerts with filtering.
 
         Args:
+            organization_id: Organization ID for tenant isolation
             severity: Filter by severity
             source: Filter by source
             status: Filter by status
@@ -301,6 +319,7 @@ class AlertService:
         status_enum = self._parse_status(status) if status else None
 
         return await self.alert_repo.list_alerts(
+            organization_id=organization_id,
             severity=severity_enum,
             source=source,
             status=status_enum,
@@ -309,9 +328,9 @@ class AlertService:
             limit=limit,
         )
 
-    async def get_stats(self) -> Dict[str, Any]:
+    async def get_stats(self, organization_id: int) -> Dict[str, Any]:
         """Get alert statistics."""
-        return await self.alert_repo.get_stats()
+        return await self.alert_repo.get_stats(organization_id)
 
     # Helper methods
 

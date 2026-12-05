@@ -4,7 +4,7 @@
 
 GhostForge AI is an autonomous purple-team AI operations platform built around secure workflow orchestration, asynchronous agent collaboration, isolated tool execution, memory systems, and audit-first cybersecurity operations.
 
-> **Audit note (2026-07-13):** This document references LangGraph and CrewAI in the architecture diagram below. The current implementation uses a custom `BaseAgent` → `AgentRegistry` → `Orchestrator` pattern instead. The design remains valid as a future migration target if LangGraph state machines are needed for complex branching workflows. All 5 Sprint 1-5 TODO items are complete — see `progress/README.md`.
+> **Audit note (2026-07-27):** This document previously referenced LangGraph, CrewAI, Kafka, and Firecracker as currently implemented features. The architecture diagram and tables below have been corrected to mark these as roadmap/under-evaluation items. The current implementation uses a custom `BaseAgent` → `AgentRegistry` → `Orchestrator` pattern. The design notes remain valid as future migration targets. See `README.md` for the actual technology stack.
 
 The platform should start as a modular monolith with service boundaries that can evolve into microservices. This gives the project startup-speed development while preserving enterprise-grade architecture.
 
@@ -31,19 +31,22 @@ The platform should start as a modular monolith with service boundaries that can
 |               |     |            |           |       |              |                   |
 |        +------v-----v------------v-----------v-------v--------------v----------+        |
 |        |                         Event and Task Layer                          |        |
-|        | Redis Streams / RabbitMQ now, Kafka optional at high scale            |        |
+|        | Redis Streams / RabbitMQ now, Kafka optional at high scale (roadmap) |        |
 |        +------+------------------+-------------------+-------------------------+        |
 |               |                  |                   |                                  |
 |       +-------v--------+ +-------v--------+ +--------v---------+                        |
 |       | Agent Runtime  | | Worker Runtime | | Browser Runtime  |                        |
-|       | LangGraph      | | Tool dispatch  | | Playwright       |                        |
-|       | CrewAI roles   | | async jobs     | | isolated         |                        |
+|       | Custom Agent  | | Tool dispatch  | | Playwright       |                        |
+|       | (AgentRegistry)| | async jobs     | | isolated         |                        |
+|       | LangGraph/Crew | |                | |                  |                        |
+|       | AI under eval  | |                | |                  |                        |
+|       | (not yet impl) | |                | |                  |                        |
 |       +-------+--------+ +-------+--------+ +--------+---------+                        |
 |               |                  |                   |                                  |
 |               |                  |                   |                                  |
 |       +-------v------------------v-------------------v---------+                        |
 |       |                    Sandbox Execution Plane              |                        |
-|       | Docker containers / future Firecracker / network policy |                        |
+|       | Docker containers / Firecracker (roadmap) / network policy |                    |
 |       +--------------------------+------------------------------+                        |
 |                                  |                                                       |
 |              +-------------------v---------------------+                                 |
@@ -216,7 +219,7 @@ Integration Plane
 | Auth Service | Login, tokens, API keys, MFA later | Yes |
 | RBAC Service | Roles, permissions, policy checks | Yes |
 | Workflow Service | Workflow lifecycle and state | Yes |
-| Agent Orchestrator | LangGraph state machines and routing | Yes |
+| Agent Orchestrator | Custom (BaseAgent + AgentRegistry) — LangGraph under evaluation | Yes (custom impl) |
 | Memory Service | Retrieval, writes, memory policy | Yes |
 | Tool Execution Service | Tool queueing, approvals, sandbox dispatch | Yes |
 | Audit Service | Immutable security event logging | Yes |

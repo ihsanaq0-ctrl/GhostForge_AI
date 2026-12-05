@@ -269,8 +269,8 @@ class TestOrchestrator:
     @pytest.mark.asyncio
     async def test_singleton(self, mock_deps):
         Orchestrator._instance = None
-        o1 = Orchestrator(**mock_deps)
-        o2 = Orchestrator(**mock_deps)
+        o1 = await Orchestrator.get_instance(**mock_deps)
+        o2 = await Orchestrator.get_instance(**mock_deps)
         assert o1 is o2
 
     @pytest.mark.asyncio

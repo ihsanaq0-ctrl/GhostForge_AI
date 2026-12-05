@@ -11,7 +11,8 @@
 
 set -euo pipefail
 
-POSTGRES_PASSWORD=$(openssl rand -base64 32)
+# Generate URL-safe hex secrets so passwords with /, +, or = cannot break DB URLs.
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
 SECRET_KEY=$(openssl rand -hex 64)
 
 cat <<EOF

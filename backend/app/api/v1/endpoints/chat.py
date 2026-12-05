@@ -14,11 +14,14 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base.models import AgentExecutionContext
 from app.agents.base.types import AgentCapability
 from app.agents.chat_orchestrator_agent import ChatOrchestratorAgent
-from app.dependencies import get_current_user
+from app.core.rbac import TenantIsolationManager
+from app.dependencies import get_auth_context, get_db
+from app.dependencies.auth import AuthContext, authenticate_access_token
 from app.memory.chat_store import get_conversation_store
 
 logger = logging.getLogger(__name__)
@@ -96,11 +99,13 @@ def _track_connect(client_ip: str) -> str:
     return conn_id
 
 
-def _track_disconnect(client_ip: str) -> None:
-    """Remove tracking for a disconnected client."""
+def _track_disconnect(client_ip: str, conn_id: Optional[str] = None) -> None:
+    """Remove tracking for a disconnected client and free message history."""
     global _ws_total_concurrent
     _ws_concurrent[client_ip] = max(0, _ws_concurrent[client_ip] - 1)
     _ws_total_concurrent = max(0, _ws_total_concurrent - 1)
+    if conn_id is not None:
+        _ws_message_counts.pop(conn_id, None)
 
 
 def _track_message(conn_id: str) -> None:
@@ -111,15 +116,24 @@ def _track_message(conn_id: str) -> None:
 _chat_agent: Optional[ChatOrchestratorAgent] = None
 
 
-def get_chat_agent() -> ChatOrchestratorAgent:
+async def get_chat_agent() -> ChatOrchestratorAgent:
+    """Return the shared ChatOrchestratorAgent, initializing it on first use.
+
+    initialize() is async and must be awaited inside the running event loop.
+    The previous run_until_complete() call always raised RuntimeError under
+    FastAPI, leaving _llm as None and forcing regex-only chat.
+    """
     global _chat_agent
     if _chat_agent is None:
-        import asyncio
-        _chat_agent = ChatOrchestratorAgent()
+        agent = ChatOrchestratorAgent()
         try:
-            asyncio.get_event_loop().run_until_complete(_chat_agent.initialize())
-        except RuntimeError:
-            pass
+            await agent.initialize()
+        except Exception as exc:
+            logger.warning(
+                "ChatOrchestratorAgent initialize() failed; falling back to regex handler: %s",
+                exc,
+            )
+        _chat_agent = agent
     return _chat_agent
 
 
@@ -145,14 +159,17 @@ class ChatResponse(BaseModel):
 
 
 @router.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket) -> None:
+async def websocket_endpoint(
+    websocket: WebSocket,
+    db: AsyncSession = Depends(get_db),
+) -> None:
     """WebSocket chat endpoint.
 
     Authentication is via the Sec-WebSocket-Protocol header:
         protocol = "auth,<jwt>"
 
-    This avoids exposing the JWT in the URL query string (which gets logged
-    by servers and leaked via Referer headers).
+    Validates token type, JTI blacklist, active/unlocked DB user state,
+    tokens_valid_after watermark, and organization access BEFORE accepting.
     """
     # ── Rate limit: check before accepting ─────────────────────────
     client_ip = websocket.client.host if websocket.client else "unknown"
@@ -171,27 +188,32 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         await websocket.close(code=4001, reason="Missing token. Authenticate via Sec-WebSocket-Protocol: auth,<jwt>")
         return
 
+    # Validate token & live DB state BEFORE websocket.accept()
+    try:
+        payload = await authenticate_access_token(token, db)
+        user_id = str(payload["sub"])
+        raw_org = payload.get("org_id")
+        if raw_org is None:
+            await websocket.close(code=4003, reason="Organization context required")
+            return
+        ws_org_id = int(raw_org)
+        if not payload.get("is_superuser"):
+            has_access = await TenantIsolationManager.verify_org_access(db, int(user_id), ws_org_id)
+            if not has_access:
+                await websocket.close(code=4003, reason="Organization access denied")
+                return
+    except HTTPException as exc:
+        await websocket.close(code=4001, reason=str(exc.detail))
+        return
+    except Exception:
+        await websocket.close(code=4001, reason="Authentication failed")
+        return
+
     await websocket.accept(subprotocol="auth")
     conn_id = _track_connect(client_ip)
 
-    # Validate token
-    try:
-        from app.core.security import jwt_manager
-        payload = jwt_manager.decode_token(token)
-        if payload is None:
-            await websocket.send_json({"type": "error", "content": "Invalid or expired token"})
-            await websocket.close(code=4001)
-            _track_disconnect(client_ip)
-            return
-        user_id = payload.get("sub", "unknown")
-    except Exception as e:
-        await websocket.send_json({"type": "error", "content": f"Auth error: {e}"})
-        await websocket.close(code=4001)
-        _track_disconnect(client_ip)
-        return
-
     store = get_conversation_store()
-    agent = get_chat_agent()
+    agent = await get_chat_agent()
 
     try:
         while True:
@@ -227,7 +249,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             })
 
             # Execute via ChatOrchestratorAgent
-            ws_org_id = int(payload.get("org_id", 0)) if payload else 0
             ctx = AgentExecutionContext(
                 task_id=str(uuid4()),
                 capability=AgentCapability.ORCHESTRATION,
@@ -235,9 +256,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     "message": message,
                     "conversation_id": conversation_id,
                     "user_id": user_id,
+                    "history": store.get_history(user_id, conversation_id),
                 },
                 organization_id=ws_org_id,
-                user_id=int(user_id) if user_id and user_id != "unknown" else 0,
+                user_id=int(user_id),
                 correlation_id=conversation_id,
                 timeout_seconds=120,
             )
@@ -247,8 +269,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
             if result.status.value == "success":
                 output = result.output or {}
                 response_text = output.get("response", "Done.")
-            elif result.error_message:
-                response_text = f"Error: {result.error_message}"
+            elif result.error:
+                response_text = f"Error: {result.error}"
 
             # Store assistant response
             store.add_message(user_id, conversation_id, "assistant", response_text)
@@ -261,14 +283,14 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     except WebSocketDisconnect:
         logger.info(f"Chat WebSocket disconnected (user: {user_id}, ip: {client_ip})")
-        _track_disconnect(client_ip)
     except Exception as e:
         logger.error(f"Chat WebSocket error: {e}")
-        _track_disconnect(client_ip)
         try:
             await websocket.send_json({"type": "error", "content": f"Internal error: {e}"})
         except RuntimeError:
             pass
+    finally:
+        _track_disconnect(client_ip, conn_id)
 
 
 # ======================================================================
@@ -279,11 +301,11 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 @router.post("/message", response_model=ChatResponse)
 async def chat_message(
     request: ChatRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
 ) -> ChatResponse:
     """Send a chat message and get a response (REST fallback)."""
     store = get_conversation_store()
-    agent = get_chat_agent()
+    agent = await get_chat_agent()
 
     conversation_id = request.conversation_id or str(uuid4())
     message = request.message.strip()
@@ -291,26 +313,24 @@ async def chat_message(
     if not message:
         raise HTTPException(status_code=400, detail="Empty message")
 
-    user_sub = current_user.get("sub", "0")
+    user_sub = str(ctx.user_id)
     store.add_message(user_sub, conversation_id, "user", message)
 
-    # Get org from JWT payload (included when user belongs to an org)
-    org_id = current_user.get("org_id", 0)
-
-    ctx = AgentExecutionContext(
+    ctx_exec = AgentExecutionContext(
         task_id=str(uuid4()),
         capability=AgentCapability.ORCHESTRATION,
         payload={
             "message": message,
             "conversation_id": conversation_id,
             "user_id": user_sub,
+            "history": store.get_history(user_sub, conversation_id),
         },
-        organization_id=org_id,
-        user_id=int(user_sub) if user_sub and user_sub != "unknown" else 0,
+        organization_id=ctx.organization_id,
+        user_id=ctx.user_id,
         correlation_id=conversation_id,
         timeout_seconds=120,
     )
-    result = await agent.execute(ctx)
+    result = await agent.execute(ctx_exec)
 
     response_text = "I couldn't process that request."
     intent = "unknown"
@@ -318,8 +338,8 @@ async def chat_message(
         output = result.output or {}
         response_text = output.get("response", "Done.")
         intent = output.get("intent", "unknown")
-    elif result.error_message:
-        response_text = f"Error: {result.error_message}"
+    elif result.error:
+        response_text = f"Error: {result.error}"
 
     store.add_message(user_sub, conversation_id, "assistant", response_text)
 

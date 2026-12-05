@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import DateTime, Float, Integer, String, Text, Boolean
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import BaseModel
@@ -21,6 +21,11 @@ class ExperienceRecord(BaseModel):
     """
 
     __tablename__ = "experience_records"
+
+    # Tenant isolation
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
 
     # Identity
     task_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)

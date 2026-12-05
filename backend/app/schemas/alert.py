@@ -27,8 +27,8 @@ class AlertIngestRequestList(BaseModel):
 
     alerts: List[AlertIngestRequest] = Field(..., description="List of alerts to ingest")
 
-    class Config:
-        json_schema_extra = {
+    model_config = ConfigDict(
+        json_schema_extra={
             "example": {
                 "alerts": [
                     {
@@ -49,6 +49,7 @@ class AlertIngestRequestList(BaseModel):
                 ]
             }
         }
+    )
 
 
 class AlertIngestResponse(BaseModel):
@@ -71,8 +72,7 @@ class AlertMitreMappingResponse(BaseModel):
     technique_name: str = Field(..., description="Technique name")
     confidence: int = Field(..., description="Confidence 0-100")
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AlertNoteResponse(BaseModel):

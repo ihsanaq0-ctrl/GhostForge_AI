@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -36,10 +36,10 @@ class EntityNode(BaseModel):
         default=0.5, ge=0.0, le=1.0, description="Severity/importance weight"
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None)
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
     updated_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None)
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
 
 
@@ -58,7 +58,7 @@ class Relationship(BaseModel):
     )
     organization_id: Optional[str] = Field(default=None, description="Tenant scope")
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None)
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
     bidirectional: bool = Field(
         default=False, description="If true, traversal works in both directions"
@@ -114,7 +114,12 @@ class Subgraph(BaseModel):
 class GraphQuery(BaseModel):
     """Query parameters for graph exploration."""
 
-    query_text: str = Field(description="Natural language query or entity label fragment")
+    query_text: str = Field(
+        default="", description="Natural language query or entity label fragment"
+    )
+    root_entity_id: Optional[UUID] = Field(
+        default=None, description="Explicit seed entity ID to traverse from"
+    )
     entity_types: Optional[List[EntityType]] = Field(
         default=None, description="Filter by entity types"
     )

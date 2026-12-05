@@ -1,9 +1,9 @@
 """Pydantic schemas for Organization model."""
 
-from typing import Optional, List
+from typing import Optional
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class OrganizationBase(BaseModel):
@@ -43,8 +43,7 @@ class OrganizationResponse(OrganizationBase):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrganizationDetailResponse(OrganizationResponse):
@@ -64,8 +63,7 @@ class OrganizationMemberResponse(BaseModel):
     role_id: Optional[int] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class OrganizationMemberDetailResponse(OrganizationMemberResponse):

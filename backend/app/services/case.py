@@ -108,17 +108,19 @@ class CaseService:
     async def get_case(
         self,
         case_id: int,
+        organization_id: int,
     ) -> Optional[Case]:
         """
         Get case with full details.
 
         Args:
             case_id: Case ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Case with all relationships or None
         """
-        case = await self.case_repo.get_with_details(case_id)
+        case = await self.case_repo.get_with_details(case_id, organization_id)
 
         # Enrich with alert counts
         if case:
@@ -131,11 +133,11 @@ class CaseService:
 
     async def get_cases(
         self,
+        organization_id: int,
         status: Optional[str] = None,
         severity: Optional[str] = None,
         assigned_to: Optional[int] = None,
         created_by: Optional[int] = None,
-        organization_id: Optional[int] = None,
         search: Optional[str] = None,
         page: int = 1,
         limit: int = 50,
@@ -144,11 +146,11 @@ class CaseService:
         List cases with filtering.
 
         Args:
+            organization_id: Organization ID for tenant isolation
             status: Filter by status string
             severity: Filter by severity string
             assigned_to: Filter by assignee
             created_by: Filter by creator
-            organization_id: Filter by org
             search: Search term
             page: Page number
             limit: Items per page
@@ -161,11 +163,11 @@ class CaseService:
         severity_enum = self._parse_severity(severity) if severity else None
 
         return await self.case_repo.list_cases(
+            organization_id=organization_id,
             status=status_enum,
             severity=severity_enum,
             assigned_to=assigned_to,
             created_by=created_by,
-            organization_id=organization_id,
             search=search,
             page=page,
             limit=limit,
@@ -176,6 +178,7 @@ class CaseService:
         case_id: int,
         new_status: str,
         actor_id: int,
+        organization_id: int,
     ) -> Tuple[Optional[Case], Optional[str]]:
         """
         Update case status with state machine validation.
@@ -184,6 +187,7 @@ class CaseService:
             case_id: Case ID
             new_status: New status string
             actor_id: User ID performing the update
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Tuple of (Case, error_message)
@@ -193,8 +197,8 @@ class CaseService:
         except ValueError:
             return None, f"Invalid status: {new_status}"
 
-        # Get current case
-        case = await self.case_repo.read(case_id)
+        # Get current case (org-scoped)
+        case = await self.case_repo.get_with_details(case_id, organization_id)
         if not case:
             return None, "Case not found"
 
@@ -212,7 +216,7 @@ class CaseService:
             )
 
         # Update status
-        updated_case = await self.case_repo.update_status(case_id, new_status_enum)
+        updated_case = await self.case_repo.update_status(case_id, new_status_enum, organization_id)
 
         # Add timeline entry
         if updated_case:
@@ -232,29 +236,27 @@ class CaseService:
         alert_id: int,
         linked_by: int,
         link_reason: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> Tuple[Optional[CaseAlert], Optional[str]]:
-        """
-        Link an alert to a case.
-
-        Args:
-            case_id: Case ID
-            alert_id: Alert ID
-            linked_by: User ID linking the alert
-            link_reason: Reason for linking
-
-        Returns:
-            Tuple of (CaseAlert, error_message)
-        """
-        # Verify case exists
-        case = await self.case_repo.read(case_id)
+        """Link an alert to a case, enforcing matching organization ownership."""
+        # Verify case exists within org scope
+        case = (
+            await self.case_repo.get_with_details(case_id, organization_id)
+            if organization_id is not None
+            else await self.case_repo.read(case_id)
+        )
         if not case:
             return None, "Case not found"
 
-        # Verify alert exists
+        # Verify alert exists and belongs to the same organization
         from app.repositories.alert import AlertRepository
         alert_repo = AlertRepository(self.session)
         alert = await alert_repo.read(alert_id)
         if not alert:
+            return None, "Alert not found"
+        if case.organization_id is not None and alert.organization_id != case.organization_id:
+            return None, "Alert not found"
+        if organization_id is not None and alert.organization_id != organization_id:
             return None, "Alert not found"
 
         # Check if already linked
@@ -301,22 +303,15 @@ class CaseService:
         author_id: int,
         note_type: str = "investigation",
         is_internal: bool = False,
+        organization_id: Optional[int] = None,
     ) -> Tuple[Optional[CaseNote], Optional[str]]:
-        """
-        Add an investigation note to a case.
-
-        Args:
-            case_id: Case ID
-            content: Note content
-            author_id: Author user ID
-            note_type: Type of note
-            is_internal: Internal note flag
-
-        Returns:
-            Tuple of (CaseNote, error_message)
-        """
+        """Add an investigation note to a case within tenant scope."""
         # Verify case exists
-        case = await self.case_repo.read(case_id)
+        case = (
+            await self.case_repo.get_with_details(case_id, organization_id)
+            if organization_id is not None
+            else await self.case_repo.read(case_id)
+        )
         if not case:
             return None, "Case not found"
 
@@ -352,18 +347,13 @@ class CaseService:
         case_id: int,
         page: int = 1,
         limit: int = 50,
+        organization_id: Optional[int] = None,
     ) -> Tuple[List[CaseTimelineEntry], int]:
-        """
-        Get timeline for a case.
-
-        Args:
-            case_id: Case ID
-            page: Page number
-            limit: Items per page
-
-        Returns:
-            Tuple of (entries, total_count)
-        """
+        """Get timeline for a case within tenant scope."""
+        if organization_id is not None:
+            case = await self.case_repo.get_with_details(case_id, organization_id)
+            if not case:
+                return [], 0
         return await self.case_timeline_repo.list_by_case(case_id, page=page, limit=limit)
 
     async def add_evidence(
@@ -371,20 +361,15 @@ class CaseService:
         case_id: int,
         evidence_data: Dict[str, Any],
         uploaded_by: int,
+        organization_id: Optional[int] = None,
     ) -> Tuple[Optional[CaseEvidence], Optional[str]]:
-        """
-        Register evidence on a case.
-
-        Args:
-            case_id: Case ID
-            evidence_data: Evidence data
-            uploaded_by: User ID uploading
-
-        Returns:
-            Tuple of (CaseEvidence, error_message)
-        """
+        """Register evidence on a case within tenant scope."""
         # Verify case exists
-        case = await self.case_repo.read(case_id)
+        case = (
+            await self.case_repo.get_with_details(case_id, organization_id)
+            if organization_id is not None
+            else await self.case_repo.read(case_id)
+        )
         if not case:
             return None, "Case not found"
 
@@ -400,11 +385,6 @@ class CaseService:
                 "evidence_type": evidence_data.get("evidence_type", "file"),
                 "hash_sha256": evidence_data.get("hash_sha256"),
             })
-
-            # Update IOC count
-            case.ioc_count += 1
-            self.session.add(case)
-            await self.session.commit()
 
             # Add timeline entry
             await self._add_timeline_entry(
@@ -429,14 +409,17 @@ class CaseService:
             logger.error(f"Failed to add evidence: {str(e)}", exc_info=True)
             return None, str(e)
 
-    async def get_stats(self) -> Dict[str, Any]:
+    async def get_stats(self, organization_id: int) -> Dict[str, Any]:
         """
         Get case statistics.
+
+        Args:
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Dict with stats
         """
-        return await self.case_repo.get_stats()
+        return await self.case_repo.get_stats(organization_id)
 
     # Helper methods
 

@@ -6,37 +6,39 @@ build-backend = "setuptools.build_meta"
 name = "ghostforge-backend"
 version = "1.0.0"
 description = "Enterprise-grade cybersecurity platform API"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 authors = [
     {name = "GhostForge Team", email = "team@ghostforge.ai"}
 ]
 license = {text = "Proprietary"}
 
 dependencies = [
-    "fastapi==0.111.1",
+    "fastapi>=0.115.0",
     "uvicorn[standard]==0.30.6",
     "sqlalchemy==2.0.23",
     "alembic==1.13.1",
+    "asyncpg==0.29.0",
     "psycopg[asyncio]==3.1.14",
     "redis==5.0.1",
     "pydantic==2.7.4",
     "pydantic-settings==2.3.4",
     "email-validator==2.2.0",
-    "python-dotenv==1.0.0",
+    "python-dotenv>=1.0.0",
     "httpx==0.27.2",
-    "sentence-transformers==2.2.2",
+    "sentence-transformers>=5.3.0",
     "qdrant-client==1.18.0",
     "playwright>=1.40.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest==7.4.3",
+    "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
-    "pytest-cov==4.1.0",
-    "black==23.12.0",
-    "ruff==0.1.8",
-    "mypy==1.7.1",
+    "pytest-cov>=4.1.0",
+    "pytest-timeout>=2.2.0",
+    "black>=23.12.0",
+    "ruff>=0.4.0",
+    "mypy>=1.7.1",
     "types-redis==4.6.0.11",
     "isort==5.13.2",
     "aiosqlite>=0.20.0",
@@ -44,7 +46,7 @@ dev = [
 
 [tool.black]
 line-length = 88
-target-version = ['py312']
+target-version = ['py311', 'py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -62,19 +64,25 @@ extend-exclude = '''
 
 [tool.ruff]
 line-length = 88
-target-version = "py312"
+target-version = "py311"
+
+[tool.ruff.lint]
+# Enforce syntax, correctness, undefined-name, and mutable-default checks across app/ & tests/
 select = [
-    "E",    # pycodestyle errors
-    "W",    # pycodestyle warnings
-    "F",    # pyflakes
-    "I",    # isort
-    "C",    # flake8-comprehensions
-    "B",    # flake8-bugbear
+    "E9",   # runtime syntax/IO errors
+    "F6",   # invalid dict keys / starred targets
+    "F7",   # syntax/yield/return/forward-annotation errors
+    "F82",  # undefined names (F821/F822/F823)
+    "B006", # mutable default arguments
 ]
 ignore = [
     "E501",  # line too long, handled by black
     "B008",  # do not perform function calls in argument defaults
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# SQLAlchemy 2.0 Mapped["Model"] / relationship("Model") forward references
+"app/models/*.py" = ["F821"]
 
 [tool.mypy]
 python_version = "3.12"

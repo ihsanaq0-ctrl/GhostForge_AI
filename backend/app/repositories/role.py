@@ -34,19 +34,22 @@ class RoleRepository(BaseRepository):
         return result.scalars().first()
 
     async def get_permissions(self, role_id: int) -> Set[str]:
-        """
-        Get all permissions for a role.
+        """Get all permission strings (e.g., ``alerts:read``) assigned to a role."""
+        from app.models.role import Permission, Role, role_permission_association
 
-        Args:
-            role_id: Role ID
-
-        Returns:
-            Set of permission strings (e.g., {"alerts:read", "projects:create"})
-        """
-        # Query: role -> role_permissions -> permissions
-        stmt = select(Permission.action).join(
-            Role, Role.id == role_id
-        ).select_from(Permission)
+        stmt = (
+            select(Permission.name)
+            .join(
+                role_permission_association,
+                role_permission_association.c.permission_id == Permission.id,
+            )
+            .join(Role, Role.id == role_permission_association.c.role_id)
+            .where(
+                Role.id == role_id,
+                Role.deleted_at.is_(None),
+                Permission.deleted_at.is_(None),
+            )
+        )
 
         result = await self.session.execute(stmt)
         permissions = result.scalars().all()

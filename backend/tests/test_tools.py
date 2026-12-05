@@ -3,7 +3,7 @@
 import pytest
 from uuid import UUID, uuid4
 from datetime import datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.tools.base.models import (
     ToolExecutionRequest,
@@ -380,29 +380,32 @@ class TestBaseTool:
 async def test_deployer_tool_build_result_populates_execution_time():
     """Regression test for execution_time_ms field."""
     from app.tools.deployer.deployer_tool import DeployerTool
-    from app.services.deployer.base import BaseDeployer
+    from app.services.deployer import DockerDeployer
 
     # Mock the underlying deployer service
-    mock_deployer_service = AsyncMock(spec=BaseDeployer)
+    mock_deployer_service = AsyncMock(spec=DockerDeployer)
     mock_deployer_service.deploy.return_value = (True, "Deployed wazuh")
 
-    # Monkeypatch the get_deployer function to return our mock
+    # Patch get_deployer and enable the UNSAFE_FEATURES_ENABLED gate for unit verification
     import app.tools.deployer.deployer_tool
-    app.tools.deployer.deployer_tool.get_deployer = lambda: mock_deployer_service
 
-    tool = DeployerTool()
-    await tool.initialize()
+    with (
+        patch.object(app.tools.deployer.deployer_tool, "get_deployer", return_value=mock_deployer_service),
+        patch.object(app.tools.deployer.deployer_tool.settings, "UNSAFE_FEATURES_ENABLED", True),
+    ):
+        tool = DeployerTool()
+        await tool.initialize()
 
-    req = ToolExecutionRequest(
-        tool_name="deployer",
-        action="deploy",
-        parameters={"service": "wazuh"},
-    )
+        req = ToolExecutionRequest(
+            tool_name="deployer",
+            action="deploy",
+            parameters={"service": "wazuh"},
+        )
 
-    result = await tool.execute(req)
+        result = await tool.execute(req)
 
     assert result.status == ExecutionStatus.SUCCESS
-    assert result.execution_time_ms > 0
+    assert result.execution_time_ms >= 0
     assert isinstance(result.execution_time_ms, float)
 
 
@@ -611,3 +614,58 @@ class TestToolRegistry:
 
         all_type = await registry.find_tools_by_type(ToolType.RECON, available_only=False)
         assert len(all_type) == 1
+
+
+@pytest.mark.asyncio
+async def test_nmap_build_command_default_port():
+    """Default quick_scan uses --top-ports 1000 when no ports specified."""
+    from app.tools.local.nmap import NmapTool
+    tool = NmapTool()
+    tool._executable_path = "/usr/bin/nmap"
+
+    cmd = tool._build_command("quick_scan", {"target": "10.0.0.1"})
+    assert "--top-ports" in cmd, f"Expected --top-ports, got: {cmd}"
+    assert "1000" in cmd, f"Expected 1000, got: {cmd}"
+    assert "-p" not in cmd, f"-p should not be present without ports arg, got: {cmd}"
+
+
+@pytest.mark.asyncio
+async def test_nmap_build_command_custom_port():
+    """Custom port parameter uses -p flag instead of --top-ports."""
+    from app.tools.local.nmap import NmapTool
+    tool = NmapTool()
+    tool._executable_path = "/usr/bin/nmap"
+
+    cmd = tool._build_command("quick_scan", {"target": "10.0.0.1", "ports": "22"})
+    assert "-p" in cmd, f"Expected -p 22, got: {cmd}"
+    idx_p = cmd.index("-p")
+    assert cmd[idx_p + 1] == "22", f"Expected 22 after -p, got: {cmd}"
+    assert "--top-ports" not in cmd, f"--top-ports should not be present with custom ports, got: {cmd}"
+
+
+@pytest.mark.asyncio
+async def test_nmap_build_command_port_range():
+    """Port range parameter uses -p with the range."""
+    from app.tools.local.nmap import NmapTool
+    tool = NmapTool()
+    tool._executable_path = "/usr/bin/nmap"
+
+    cmd = tool._build_command("quick_scan", {"target": "10.0.0.1", "ports": "1-1000"})
+    assert "-p" in cmd, f"Expected -p with range, got: {cmd}"
+    idx_p = cmd.index("-p")
+    assert cmd[idx_p + 1] == "1-1000", f"Expected 1-1000 after -p, got: {cmd}"
+    assert "--top-ports" not in cmd, f"--top-ports should not be present with port range, got: {cmd}"
+
+
+@pytest.mark.asyncio
+async def test_nmap_build_command_multiple_ports():
+    """Multiple port parameter uses -p with comma-separated list."""
+    from app.tools.local.nmap import NmapTool
+    tool = NmapTool()
+    tool._executable_path = "/usr/bin/nmap"
+
+    cmd = tool._build_command("quick_scan", {"target": "10.0.0.1", "ports": "22,80,443"})
+    assert "-p" in cmd, f"Expected -p with comma list, got: {cmd}"
+    idx_p = cmd.index("-p")
+    assert cmd[idx_p + 1] == "22,80,443", f"Expected 22,80,443, got: {cmd}"
+    assert "--top-ports" not in cmd

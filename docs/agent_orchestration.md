@@ -16,7 +16,8 @@ User / Workflow Trigger
          v
 +------------------+       retrieve context       +------------------+
 | Orchestrator     |----------------------------->| Memory Service   |
-| LangGraph        |<-----------------------------| Qdrant/Postgres  |
+| Custom Agent     |<-----------------------------| Qdrant/Postgres  |
+| Registry / Orch. |<-----------------------------|                  |
 +--------+---------+                              +------------------+
          |
          | route task events
@@ -40,7 +41,7 @@ User / Workflow Trigger
 
 ## 2. Orchestrator Architecture
 
-The orchestrator should be implemented with LangGraph for stateful, inspectable workflows.
+Roadmap: LangGraph is under evaluation for future stateful workflow orchestration. The current implementation uses a custom Planner → Coordinator → Executor pipeline.
 
 Responsibilities:
 
@@ -212,7 +213,7 @@ Tool containers should run with:
 
 Future isolation options:
 
-- Firecracker microVMs for high-risk tools.
+- Roadmap: Firecracker microVMs for high-risk tools (not yet implemented).
 - gVisor or Kata Containers for stronger container isolation.
 - Kubernetes network policies for service isolation.
 

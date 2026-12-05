@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from uuid import UUID
 
@@ -203,7 +203,7 @@ class ToolRegistry:
                 )
 
             tool._runtime.status = ToolStatus.READY
-            tool._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+            tool._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
             self._tools[tool_id] = tool
             self._tools_by_name[tool_name] = tool
 
@@ -349,7 +349,7 @@ class ToolRegistry:
                 status=ToolStatus.ERROR,
                 checks={},
                 message=f"Health check exception: {str(e)}",
-                checked_at=datetime.utcnow().replace(tzinfo=None),
+                checked_at=datetime.now(timezone.utc).replace(tzinfo=None),
             )
 
     async def get_registry_stats(self) -> dict:
@@ -424,7 +424,7 @@ class ToolRegistry:
                                             "message": report.message,
                                         },
                                     )
-                            tool._runtime.last_heartbeat = datetime.utcnow().replace(
+                            tool._runtime.last_heartbeat = datetime.now(timezone.utc).replace(
                                 tzinfo=None
                             )
 

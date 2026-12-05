@@ -38,6 +38,18 @@ def _compile_pg_jsonb_sqlite(element, compiler, **kw):
 
 # Database fixtures
 
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter_storage():
+    """Ensure slowapi rate-limit counters reset cleanly between tests."""
+    from app.core.limiter import limiter
+
+    try:
+        limiter._storage.reset()
+    except Exception:
+        pass
+    yield
+
+
 @pytest.fixture(scope="session")
 def event_loop():
     """Create event loop for async tests."""

@@ -1,6 +1,6 @@
 """AlienVault OTX (Open Threat Exchange) integration tool.
 
-Free tier: 1,000 requests per day — no credit card required.
+Free tier: 1,000 requests per day â€” no credit card required.
 API: https://otx.alienvault.com/api/v1
 
 Actions:
@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from app.tools.base.models import ToolMetadata
 from app.tools.base.types import ToolType, CredentialType
+from tenacity import retry, stop_after_attempt, wait_exponential
+
 from app.tools.integrations.base import BaseIntegrationTool, IntegrationAlert, IntegrationResult
 
 
@@ -49,7 +51,7 @@ class OTXTool(BaseIntegrationTool):
         """
         metadata = ToolMetadata(
             name="otx",
-            description="AlienVault OTX — free threat intelligence IOC lookups (1,000/day)",
+            description="AlienVault OTX â€” free threat intelligence IOC lookups (1,000/day)",
             version=self.TOOL_VERSION,
             tool_type=self.TOOL_TYPE,
             requires_credentials=True,
@@ -61,13 +63,14 @@ class OTXTool(BaseIntegrationTool):
         super().__init__(metadata)
         self._api_key = api_key
         self._config_ok = bool(api_key)
-        self._config_message = "OTX not configured — set OTX_API_KEY"
+        self._config_message = "OTX not configured â€” set OTX_API_KEY"
 
     async def initialize(self) -> None:
         """Validate configuration on startup."""
         if self._config_ok:
             self._logger.info("OTX configured")
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _fetch_impl(self, action: str, parameters: Dict[str, Any]) -> IntegrationResult:
         """Execute OTX API calls.
 
@@ -173,6 +176,7 @@ class OTXTool(BaseIntegrationTool):
             errors=[f"Unknown action: {action}"],
         )
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _health_check_impl(self) -> Dict[str, Any]:
         """Validate API key by checking user profile.
 

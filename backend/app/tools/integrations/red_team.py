@@ -41,7 +41,7 @@ class MetasploitTool(BaseIntegrationTool):
             version=self.TOOL_VERSION,
             tool_type=self.TOOL_TYPE,
             requires_credentials=True,
-            credential_type=CredentialType.PASSWORD,
+            credential_type=CredentialType.USERNAME_PASSWORD,
             supported_actions=self.SUPPORTED_ACTIONS,
             tags=["red_team", "exploitation", "metasploit"],
             config={"host": host, "port": port},
@@ -80,20 +80,24 @@ class MetasploitTool(BaseIntegrationTool):
                 errors=[f"Cannot connect to msfrpc at {self._host}:{self._port}: {e}"],
             )
 
+        _MAX_FRAME_BYTES = 16 * 1024 * 1024
+
+        async def _rpc_call(payload: Dict[str, Any], read_timeout: float = 10.0) -> Any:
+            writer.write(msgpack.packb(payload))
+            await writer.drain()
+            hdr = await asyncio.wait_for(reader.readexactly(4), timeout=5)
+            frame_size = int.from_bytes(hdr, "big")
+            if frame_size <= 0 or frame_size > _MAX_FRAME_BYTES:
+                raise ValueError(f"Invalid msfrpc response frame size: {frame_size}")
+            body = await asyncio.wait_for(reader.readexactly(frame_size), timeout=read_timeout)
+            return msgpack.unpackb(body, strict_map_key=False)
+
         try:
-            # msfrpc authentication handshake
-            auth_req = msgpack.packb({
+            auth_result = await _rpc_call({
                 "method": "auth.login",
                 "username": "msf",
                 "password": self._password,
             })
-            writer.write(auth_req)
-            await writer.drain()
-
-            resp = await asyncio.wait_for(reader.readexactly(4), timeout=5)
-            resp_size = int.from_bytes(resp, "big")
-            resp_data = await asyncio.wait_for(reader.readexactly(resp_size), timeout=10)
-            auth_result = msgpack.unpackb(resp_data)
 
             if auth_result.get(b"result") != b"success":
                 return IntegrationResult(
@@ -101,14 +105,16 @@ class MetasploitTool(BaseIntegrationTool):
                     errors=["msfrpc authentication failed — check METASPLOIT_PASSWORD"],
                 )
 
+            raw_token = auth_result.get(b"token") or auth_result.get("token")
+            if not raw_token:
+                return IntegrationResult(
+                    success=False,
+                    errors=["msfrpc authentication did not return a session token"],
+                )
+            token = raw_token.decode() if isinstance(raw_token, bytes) else str(raw_token)
+
             if action == "list_sessions":
-                req = msgpack.packb({"method": "session.list"})
-                writer.write(req)
-                await writer.drain()
-                resp = await asyncio.wait_for(reader.readexactly(4), timeout=5)
-                resp_size = int.from_bytes(resp, "big")
-                resp_data = await asyncio.wait_for(reader.readexactly(resp_size), timeout=10)
-                sessions = msgpack.unpackb(resp_data)
+                sessions = await _rpc_call({"method": "session.list", "token": token})
                 return IntegrationResult(
                     success=True,
                     data={"sessions": sessions},
@@ -116,14 +122,7 @@ class MetasploitTool(BaseIntegrationTool):
                 )
 
             if action == "list_workspaces":
-                req = msgpack.packb({"method": "db.workspaces"})
-                writer.write(req)
-                await writer.drain()
-                # ... (same read pattern — simplified)
-                resp = await asyncio.wait_for(reader.readexactly(4), timeout=5)
-                resp_size = int.from_bytes(resp, "big")
-                resp_data = await asyncio.wait_for(reader.readexactly(resp_size), timeout=10)
-                workspaces = msgpack.unpackb(resp_data)
+                workspaces = await _rpc_call({"method": "db.workspaces", "token": token})
                 return IntegrationResult(
                     success=True,
                     data={"workspaces": workspaces},
@@ -137,28 +136,22 @@ class MetasploitTool(BaseIntegrationTool):
                 lhost = params.get("lhost", "")
                 lport = params.get("lport", "")
 
-                method_map = {
-                    "exploit": "module.execute",
-                    "post_exploit": "module.execute",
-                }
                 opts = {
                     "PAYLOAD": payload,
                     "RHOSTS": target,
                     "LHOST": lhost,
                     "LPORT": lport,
                 }
-                req = msgpack.packb({
-                    "method": method_map.get(action, "module.execute"),
-                    "module_type": "exploit" if action == "exploit" else "post",
-                    "module_name": module,
-                    "options": opts,
-                })
-                writer.write(req)
-                await writer.drain()
-                resp = await asyncio.wait_for(reader.readexactly(4), timeout=5)
-                resp_size = int.from_bytes(resp, "big")
-                resp_data = await asyncio.wait_for(reader.readexactly(resp_size), timeout=30)
-                result = msgpack.unpackb(resp_data)
+                result = await _rpc_call(
+                    {
+                        "method": "module.execute",
+                        "token": token,
+                        "module_type": "exploit" if action == "exploit" else "post",
+                        "module_name": module,
+                        "options": opts,
+                    },
+                    read_timeout=30.0,
+                )
                 return IntegrationResult(
                     success=True,
                     data={"result": result},
@@ -171,6 +164,11 @@ class MetasploitTool(BaseIntegrationTool):
                 errors=[f"Unknown action: {action}"],
             )
 
+        except Exception as e:
+            return IntegrationResult(
+                success=False,
+                errors=[f"Metasploit RPC error: {e}"],
+            )
         finally:
             writer.close()
             await writer.wait_closed()
@@ -188,8 +186,10 @@ class MetasploitTool(BaseIntegrationTool):
             await writer.drain()
             resp = await asyncio.wait_for(reader.readexactly(4), timeout=5)
             resp_size = int.from_bytes(resp, "big")
+            if resp_size <= 0 or resp_size > 16 * 1024 * 1024:
+                raise ValueError(f"Invalid msfrpc response frame size: {resp_size}")
             resp_data = await asyncio.wait_for(reader.readexactly(resp_size), timeout=10)
-            version = msgpack.unpackb(resp_data)
+            version = msgpack.unpackb(resp_data, strict_map_key=False)
             writer.close()
             await writer.wait_closed()
             ver = version.get(b"version", b"").decode() if isinstance(version.get(b"version"), bytes) else version.get("version", "unknown")
@@ -256,8 +256,17 @@ class SliverC2Tool(BaseIntegrationTool):
         self._cert_path = cert_path
         self._key_path = key_path
         self._ca_path = ca_path
-        self._config_ok = bool(host and port)
-        self._config_message = "Sliver C2 not configured — set SLIVER_HOST"
+        import importlib.util
+
+        has_stubs = importlib.util.find_spec("sliver_pb2") is not None
+        has_mtls = bool(cert_path and key_path and ca_path)
+        self._config_ok = bool(host and port and has_mtls and has_stubs)
+        if not has_stubs:
+            self._config_message = "Sliver C2 disabled — protobuf stubs (sliver_pb2) are not generated/installed"
+        elif not has_mtls:
+            self._config_message = "Sliver C2 not configured — set SLIVER_CERT_PATH, SLIVER_KEY_PATH, SLIVER_CA_PATH"
+        else:
+            self._config_message = "Sliver C2 configured (mTLS gRPC)"
 
     async def initialize(self) -> None:
         if self._config_ok:
@@ -285,19 +294,14 @@ class SliverC2Tool(BaseIntegrationTool):
         if action == "health_check":
             return await self._do_health_check()
 
-        try:
-            import grpc
-            # NOTE: protobuf stubs must be generated separately:
-            #   git clone https://github.com/BishopFox/sliver.git
-            #   protoc --python_out=. --grpc_python_out=. -I sliver/protobuf sliver/protobuf/*.proto
-            # The generated files would go in an app/tools/integrations/sliver/ package.
-            # For now we provide the connectivity scaffolding.
-            raise ImportError("Sliver protobuf stubs not generated — see docs")
-        except ImportError as e:
-            return IntegrationResult(
-                success=False,
-                errors=[f"Sliver gRPC stubs unavailable: {e}"],
-            )
+        # Sliver C2 integration is on the roadmap but not yet implemented.
+        # The protobuf stubs must be generated from Sliver's protobuf/
+        # directory before the gRPC calls below can work.
+        #   https://github.com/BishopFox/sliver
+        return IntegrationResult(
+            success=False,
+            errors=["Sliver C2 integration is not yet implemented. It is on the roadmap."],
+        )
 
         # === Once protobuf stubs exist, this pattern is used: ===
         # import sliver_pb2

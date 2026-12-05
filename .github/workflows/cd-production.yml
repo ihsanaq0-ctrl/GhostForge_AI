@@ -118,16 +118,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure SSH
-        run: |
-          mkdir -p ~/.ssh
-          echo "${{ secrets.PROD_SSH_KEY }}" > ~/.ssh/id_rsa
-          chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -H ${{ secrets.PROD_HOST }} >> ~/.ssh/known_hosts 2>/dev/null || true
+      - name: Configure SSH key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.PROD_SSH_KEY }}
+
+      - name: Add host key
+        run: ssh-keyscan -H ${{ secrets.PROD_HOST }} >> ~/.ssh/known_hosts
 
       - name: Blue-Green Deployment
         run: |
-          ssh -i ~/.ssh/id_rsa ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
+          ssh ${{ secrets.PROD_USER }}@${{ secrets.PROD_HOST }} << 'EOF'
             set -e
             cd /opt/ghostforge-prod
             
@@ -145,7 +146,7 @@ jobs:
             echo "🟢 Starting green environment..."
             export BACKEND_IMAGE_TAG="${BACKEND_IMAGE}"
             export FRONTEND_IMAGE_TAG="${FRONTEND_IMAGE}"
-            docker compose -f docker-compose.prod.yml up -d --remove-orphans
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
             
             # Wait for services
             echo "⏳ Waiting for services..."
@@ -167,14 +168,10 @@ jobs:
             
             # Database migrations
             echo "🗄️  Running migrations..."
-            docker compose -f docker-compose.prod.yml exec -T backend python -m alembic upgrade head || true
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T backend python -m alembic upgrade head
             
             echo "✅ Deployment completed successfully"
           EOF
-
-      - name: Cleanup SSH key
-        if: always()
-        run: rm -f ~/.ssh/id_rsa
 
   smoke-tests:
     name: Production Smoke Tests
@@ -186,18 +183,17 @@ jobs:
       - name: Run smoke tests
         run: |
           echo "🧪 Running production smoke tests..."
-          
+
           # Health endpoints
           echo "Checking health endpoints..."
-          curl -f https://ghostforge.ai/health || exit 1
-          curl -f https://api.ghostforge.ai/health || exit 1
-          
+          curl -f https://ghostforge.ai/health
+          curl -f https://api.ghostforge.ai/health
+
           # Basic API tests
           echo "Checking API endpoints..."
-          curl -f https://api.ghostforge.ai/api/status || exit 1
-          
+          curl -f https://api.ghostforge.ai/api/v1/health
+
           echo "✅ All smoke tests passed"
-        continue-on-error: true
 
   create-release:
     name: Create GitHub Release

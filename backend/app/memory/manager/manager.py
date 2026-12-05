@@ -1,7 +1,7 @@
 """Central Memory Manager coordinating all memory operations."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -48,7 +48,7 @@ class MemoryManager:
 
     async def store_memory(self, request: MemoryStoreRequest) -> MemoryRecord:
         """Store a new memory record."""
-        now = datetime.utcnow().replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
 
         # Build metadata
         metadata = MemoryMetadata(
@@ -108,7 +108,7 @@ class MemoryManager:
 
     async def update_memory(self, memory_id: UUID, updates: Dict[str, Any]) -> MemoryRecord:
         """Update specific fields of a memory record."""
-        updates["updated_at"] = datetime.utcnow().replace(tzinfo=None)
+        updates["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
         record = await self._backend.update(memory_id, updates)
 
         self._logger.debug(
@@ -166,7 +166,7 @@ class MemoryManager:
         (ransomware at 0.95) always surface above routine noise (failed login at 0.2)
         even when the noise is more recent or more frequently accessed.
         """
-        now = datetime.utcnow().replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         scored_records = []
 
         for record in records:
@@ -333,6 +333,49 @@ class MemoryManager:
         return {
             "backend": health,
             "ranking_weights": RANKING_WEIGHTS,
+        }
+
+    async def get_org_stats(self, organization_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get MemoryStatsResponse-compatible statistics scoped by organization."""
+        by_type: Dict[str, int] = {}
+        by_scope: Dict[str, int] = {}
+        by_status: Dict[str, int] = {}
+        total_memories = 0
+        offset = 0
+        page_size = 100
+
+        while True:
+            query = MemorySearchQuery(
+                query_text="",
+                organization_id=organization_id,
+                limit=page_size,
+                offset=offset,
+                strategy=SearchStrategy.STRUCTURED,
+            )
+            result = await self._backend.search(query)
+            if not result.records:
+                break
+            for rec in result.records:
+                total_memories += 1
+                meta = rec.metadata
+                mtype = meta.memory_type.value if hasattr(meta.memory_type, "value") else str(meta.memory_type)
+                mscope = meta.scope.value if hasattr(meta.scope, "value") else str(meta.scope)
+                mstatus = meta.status.value if hasattr(meta.status, "value") else str(meta.status)
+                by_type[mtype] = by_type.get(mtype, 0) + 1
+                by_scope[mscope] = by_scope.get(mscope, 0) + 1
+                by_status[mstatus] = by_status.get(mstatus, 0) + 1
+            offset += len(result.records)
+            if offset >= result.total or len(result.records) < page_size:
+                break
+
+        return {
+            "total_memories": total_memories,
+            "by_type": by_type,
+            "by_scope": by_scope,
+            "by_status": by_status,
+            "total_active": by_status.get(MemoryStatus.ACTIVE.value, 0),
+            "total_archived": by_status.get(MemoryStatus.ARCHIVED.value, 0),
+            "total_expired": by_status.get(MemoryStatus.EXPIRED.value, 0),
         }
 
     # ====== Internal Hooks ======

@@ -40,7 +40,9 @@ export default function AuditPage() {
       </div>
 
       <div>
+        <label htmlFor="audit-filter-input" className="sr-only">Filter audit logs</label>
         <input
+          id="audit-filter-input"
           type="text"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}

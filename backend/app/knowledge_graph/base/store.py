@@ -14,12 +14,10 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from collections import defaultdict
-from datetime import datetime
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from app.knowledge_graph.base.models import (
     EntityNode,
@@ -52,22 +50,17 @@ class GraphStore:
         self._tag_index: Dict[str, Set[UUID]] = defaultdict(set)
         self._outgoing_index: Dict[UUID, List[Relationship]] = defaultdict(list)
         self._incoming_index: Dict[UUID, List[Relationship]] = defaultdict(list)
-        self._name_lookup: Dict[str, UUID] = {}  # lowercased name -> entity_id
+        self._name_lookup: Dict[Tuple[Optional[str], str], UUID] = {}  # (org_id, lower name) -> entity_id
 
     # ======================================================================
     # Node CRUD
     # ======================================================================
 
     def add_node(self, node: EntityNode) -> EntityNode:
-        """Add or overwrite a node in the store.
-
-        Args:
-            node: The entity node to store.
-
-        Returns:
-            The stored node.
-        """
+        """Add or overwrite a node in the store."""
         existing = self._nodes.get(node.entity_id)
+        if existing is not None:
+            self._name_lookup.pop((existing.organization_id, existing.name.lower()), None)
         self._nodes[node.entity_id] = node
 
         # Update indexes
@@ -76,7 +69,7 @@ class GraphStore:
             self._org_index[node.organization_id].add(node.entity_id)
         for tag in node.tags:
             self._tag_index[tag].add(node.entity_id)
-        self._name_lookup[node.name.lower()] = node.entity_id
+        self._name_lookup[(node.organization_id, node.name.lower())] = node.entity_id
 
         logger.debug("Node added", extra={
             "entity_id": str(node.entity_id),
@@ -89,9 +82,12 @@ class GraphStore:
         """Retrieve a node by ID."""
         return self._nodes.get(entity_id)
 
-    def get_all_nodes(self) -> List[EntityNode]:
-        """Return all nodes in the store."""
-        return list(self._nodes.values())
+    def get_all_nodes(self, organization_id: Optional[str] = None) -> List[EntityNode]:
+        """Return all nodes in the store, optionally scoped by organization_id."""
+        if organization_id is None:
+            return list(self._nodes.values())
+        org_ids = self._org_index.get(organization_id, set())
+        return [self._nodes[eid] for eid in org_ids if eid in self._nodes]
 
     def update_node(self, entity_id: UUID, updates: Dict[str, Any]) -> Optional[EntityNode]:
         """Update fields on an existing node.
@@ -110,7 +106,7 @@ class GraphStore:
         # Build a full replacement with updated fields
         update_data = node.model_dump()
         update_data.update(updates)
-        update_data["updated_at"] = __import__("datetime").datetime.utcnow().replace(tzinfo=None)
+        update_data["updated_at"] = __import__("datetime").datetime.now(timezone.utc).replace(tzinfo=None)
 
         new_node = EntityNode(**update_data)
         self._nodes[entity_id] = new_node
@@ -140,7 +136,7 @@ class GraphStore:
             self._org_index[node.organization_id].discard(entity_id)
         for tag in node.tags:
             self._tag_index[tag].discard(entity_id)
-        self._name_lookup.pop(node.name.lower(), None)
+        self._name_lookup.pop((node.organization_id, node.name.lower()), None)
 
         if cascade:
             # Remove all incident relationships
@@ -157,9 +153,14 @@ class GraphStore:
         })
         return True
 
-    def get_nodes_by_tag(self, tag: str) -> List[UUID]:
-        """Get all node IDs that have a given tag."""
-        return list(self._tag_index.get(tag, set()))
+    def get_nodes_by_tag(
+        self, tag: str, organization_id: Optional[str] = None
+    ) -> List[UUID]:
+        """Get all node IDs that have a given tag, optionally scoped by organization."""
+        tag_ids = self._tag_index.get(tag, set())
+        if organization_id is None:
+            return list(tag_ids)
+        return list(tag_ids & self._org_index.get(organization_id, set()))
 
     # ======================================================================
     # Relationship CRUD
@@ -267,7 +268,7 @@ class GraphStore:
             candidate_ids = set(self._nodes.keys())
 
         # Filter by organization
-        if query.organization_id:
+        if query.organization_id is not None:
             org_ids = self._org_index.get(query.organization_id, set())
             candidate_ids &= org_ids
 
@@ -298,25 +299,33 @@ class GraphStore:
         end = start + query.limit
         return matched[start:end]
 
+    def list_relationships(
+        self,
+        organization_id: Optional[str] = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> List[Relationship]:
+        """List relationships, optionally scoped to an organization."""
+        matched: List[Relationship] = []
+        for rel in self._relationships.values():
+            if organization_id is not None and rel.organization_id != organization_id:
+                continue
+            matched.append(rel)
+        return matched[offset : offset + limit]
+
     def get_neighbors(
         self,
         entity_id: UUID,
         rel_types: Optional[List[RelationshipType]] = None,
         max_depth: int = 1,
+        organization_id: Optional[str] = None,
     ) -> Subgraph:
-        """Get the immediate neighborhood of a node.
-
-        Args:
-            entity_id: Center node ID.
-            rel_types: Optional filter by relationship types.
-            max_depth: How many hops out (default 1).
-
-        Returns:
-            Subgraph containing the center node, its neighbors, and edges.
-        """
+        """Get the immediate neighborhood of a node, optionally scoped by org."""
         subgraph = Subgraph(root_node_id=entity_id)
         center = self._nodes.get(entity_id)
-        if center is None:
+        if center is None or (
+            organization_id is not None and center.organization_id != organization_id
+        ):
             return subgraph
 
         subgraph.add_node(center)
@@ -332,24 +341,35 @@ class GraphStore:
                     # Determine neighbor
                     neighbor_id = rel.target_id if rel.source_id == node_id else rel.source_id
                     if rel.bidirectional or rel.source_id == node_id:
+                        neighbor = self._nodes.get(neighbor_id)
+                        if neighbor is None or (
+                            organization_id is not None
+                            and neighbor.organization_id != organization_id
+                        ):
+                            continue
                         if neighbor_id not in visited:
-                            neighbor = self._nodes.get(neighbor_id)
-                            if neighbor:
-                                subgraph.add_node(neighbor)
-                                next_level.add(neighbor_id)
-                                visited.add(neighbor_id)
-
-                    subgraph.add_relationship(rel)
+                            subgraph.add_node(neighbor)
+                            next_level.add(neighbor_id)
+                            visited.add(neighbor_id)
+                        subgraph.add_relationship(rel)
 
             current_level = next_level
 
         subgraph.total_nodes_reachable = len(visited) - 1  # exclude center
         return subgraph
 
-    def find_entity_by_name(self, name: str) -> Optional[EntityNode]:
-        """Find an entity by exact name match (case-insensitive)."""
-        eid = self._name_lookup.get(name.lower())
-        return self._nodes.get(eid) if eid else None
+    def find_entity_by_name(
+        self, name: str, organization_id: Optional[str] = None
+    ) -> Optional[EntityNode]:
+        """Find an entity by exact name match (case-insensitive) within org scope."""
+        lower = name.lower()
+        if organization_id is not None:
+            eid = self._name_lookup.get((organization_id, lower))
+            return self._nodes.get(eid) if eid else None
+        for (node_org, node_name), eid in self._name_lookup.items():
+            if node_name == lower:
+                return self._nodes.get(eid)
+        return None
 
     # ======================================================================
     # Internal helpers
@@ -371,26 +391,49 @@ class GraphStore:
             self._tag_index[tag].add(eid)
 
         # Name lookup
-        self._name_lookup[node.name.lower()] = eid
+        self._name_lookup[(node.organization_id, node.name.lower())] = eid
 
     # ======================================================================
     # Introspection & stats
     # ======================================================================
 
-    def get_stats(self) -> Dict[str, Any]:
-        """Get store statistics."""
+    def get_stats(self, organization_id: Optional[str] = None) -> Dict[str, Any]:
+        """Get store statistics, optionally scoped to one organization."""
+        if organization_id is None:
+            return {
+                "node_count": len(self._nodes),
+                "relationship_count": len(self._relationships),
+                "node_types": {
+                    et.value: len(ids) for et, ids in self._type_index.items()
+                },
+                "relationship_types": self._count_rel_types(),
+                "avg_degree": (
+                    round((2 * len(self._relationships)) / len(self._nodes), 2)
+                    if self._nodes
+                    else 0
+                ),
+            }
+
+        org_nodes = self.get_all_nodes(organization_id=organization_id)
+        org_node_ids = {n.entity_id for n in org_nodes}
+        org_rels = [
+            r for r in self._relationships.values()
+            if r.source_id in org_node_ids and r.target_id in org_node_ids
+        ]
+        node_types: Dict[str, int] = defaultdict(int)
+        for n in org_nodes:
+            node_types[n.entity_type.value] += 1
+        rel_types: Dict[str, int] = defaultdict(int)
+        for r in org_rels:
+            rel_types[r.relationship_type.value] += 1
         return {
-            "node_count": len(self._nodes),
-            "relationship_count": len(self._relationships),
-            "node_types": {
-                et.value: len(ids) for et, ids in self._type_index.items()
-            },
-            "relationship_types": self._count_rel_types(),
+            "node_count": len(org_nodes),
+            "relationship_count": len(org_rels),
+            "node_types": dict(node_types),
+            "relationship_types": dict(rel_types),
             "avg_degree": (
-                round(
-                    (2 * len(self._relationships)) / len(self._nodes), 2
-                )
-                if self._nodes
+                round((2 * len(org_rels)) / len(org_nodes), 2)
+                if org_nodes
                 else 0
             ),
         }
@@ -446,7 +489,7 @@ class GraphStore:
 
         data = {
             "version": 1,
-            "saved_at": datetime.utcnow().isoformat(),
+            "saved_at": datetime.now(timezone.utc).isoformat(),
             "node_count": len(nodes),
             "relationship_count": len(rels),
             "nodes": nodes,

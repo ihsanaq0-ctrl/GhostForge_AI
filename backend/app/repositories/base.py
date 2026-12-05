@@ -17,6 +17,8 @@ T = TypeVar("T", bound=BaseModel)
 class BaseRepository(Generic[T]):
     """Base repository with common CRUD operations."""
 
+    MAX_PAGE_SIZE = 200
+
     def __init__(self, session: AsyncSession, model: Type[T]):
         """
         Initialize repository.
@@ -87,6 +89,7 @@ class BaseRepository(Generic[T]):
                 if hasattr(self.model, key):
                     query = query.where(getattr(self.model, key) == value)
 
+        limit = min(limit, self.MAX_PAGE_SIZE)
         query = query.offset(skip).limit(limit)
         result = await self.session.execute(query)
         return result.scalars().all()

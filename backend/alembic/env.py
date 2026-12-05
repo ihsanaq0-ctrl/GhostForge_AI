@@ -11,31 +11,28 @@ from sqlalchemy import engine_from_config, pool
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from app.core.config import settings
-from app.models.base import Base
-
-# Import ALL models so Alembic can detect them
-import app.models.user  # noqa: F401
-import app.models.organization  # noqa: F401
-import app.models.role  # noqa: F401
-import app.models.team  # noqa: F401
-import app.models.project  # noqa: F401
-import app.models.apikey  # noqa: F401
-import app.models.auditlog  # noqa: F401
-import app.models.token_blacklist  # noqa: F401
-import app.models.alert  # noqa: F401
-import app.models.case  # noqa: F401
-import app.models.ioc  # noqa: F401
-import app.models.approval  # noqa: F401
-import app.models.experience  # noqa: F401
-import app.models.memory_record  # noqa: F401
+from app.models import Base  # noqa: F401 — imports all ORM models onto Base.metadata
 
 logger = logging.getLogger("alembic.env")
 
 # Alembic Config object
 config = context.config
 
-# Override sqlalchemy.url with our settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("+asyncpg", "+psycopg2"))
+# Override sqlalchemy.url with our settings unless already explicitly set
+if not config.get_main_option("sqlalchemy.url"):
+    db_url = (
+        settings.DATABASE_URL
+        .replace("+asyncpg", "+psycopg2")
+        .replace("+aiosqlite", "")
+    )
+    config.set_main_option("sqlalchemy.url", db_url)
+else:
+    configured_url = config.get_main_option("sqlalchemy.url") or ""
+    if "+asyncpg" in configured_url or "+aiosqlite" in configured_url:
+        config.set_main_option(
+            "sqlalchemy.url",
+            configured_url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", ""),
+        )
 
 # Target metadata for auto-generation
 target_metadata = Base.metadata

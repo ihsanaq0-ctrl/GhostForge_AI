@@ -26,7 +26,7 @@ export default function CasesPage() {
     try {
       const [cases, caseStats] = await Promise.all([
         api.get<CasePaginatedResponse>(`/api/v1/cases?limit=20&page=${page}${statusFilter ? `&status=${statusFilter}` : ''}`),
-        api.get<CaseStatsResponse>('/api/v1/cases/stats/overview'),
+        api.get<CaseStatsResponse>('/api/v1/cases/summary'),
       ]);
       setData(cases);
       setStats(caseStats);
@@ -43,8 +43,19 @@ export default function CasesPage() {
     try {
       const detail = await api.get<CaseDetailResponse>(`/api/v1/cases/${id}`);
       setSelected(detail);
-    } catch { /* ignore */ }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : `Failed to load case #${id}`);
+    }
   };
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selected]);
 
   const createCase = async () => {
     if (!newTitle.trim()) return;
@@ -98,13 +109,13 @@ export default function CasesPage() {
         <Card>
           <CardContent className="flex gap-3 items-end">
             <div className="flex-1">
-              <label className="block text-xs font-medium text-cyberdark-500 mb-1">Title</label>
-              <input value={newTitle} onChange={e => setNewTitle(e.target.value)}
+              <label htmlFor="case-new-title" className="block text-xs font-medium text-cyberdark-500 mb-1">Title</label>
+              <input id="case-new-title" value={newTitle} onChange={e => setNewTitle(e.target.value)}
                 className="w-full rounded-lg border border-cyberdark-200 px-3 py-2 text-sm" placeholder="Case title" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-cyberdark-500 mb-1">Severity</label>
-              <select value={newSeverity} onChange={e => setNewSeverity(e.target.value)}
+              <label htmlFor="case-new-severity" className="block text-xs font-medium text-cyberdark-500 mb-1">Severity</label>
+              <select id="case-new-severity" value={newSeverity} onChange={e => setNewSeverity(e.target.value)}
                 className="rounded-lg border border-cyberdark-200 px-3 py-2 text-sm">
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
@@ -193,12 +204,18 @@ export default function CasesPage() {
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Case detail">
           <div className="bg-black/30 flex-1" onClick={() => setSelected(null)} />
-          <div className="w-full max-w-lg bg-white shadow-xl overflow-y-auto">
-            <div className="border-b border-cyberdark-200 px-6 py-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-cyberdark-900">{selected.title}</h2>
-              <button onClick={() => setSelected(null)} className="text-cyberdark-400 hover:text-cyberdark-600">&times;</button>
+          <div className="w-full max-w-lg bg-white dark:bg-dark-card shadow-xl overflow-y-auto">
+            <div className="border-b border-cyberdark-200 dark:border-dark-muted px-6 py-4 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-cyberdark-900 dark:text-dark-primary">{selected.title}</h2>
+              <button
+                onClick={() => setSelected(null)}
+                aria-label="Close case detail"
+                className="text-cyberdark-400 hover:text-cyberdark-600 text-xl leading-none px-1"
+              >
+                &times;
+              </button>
             </div>
             <div className="p-6 space-y-4">
               <div className="flex gap-2">

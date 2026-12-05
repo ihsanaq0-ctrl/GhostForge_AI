@@ -49,7 +49,9 @@ export default function MemoryPage() {
       </div>
 
       <div className="flex gap-2">
+        <label htmlFor="memory-search-input" className="sr-only">Search memories</label>
         <input
+          id="memory-search-input"
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

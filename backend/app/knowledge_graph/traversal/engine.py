@@ -26,7 +26,7 @@ from app.knowledge_graph.base.models import (
     Subgraph,
 )
 from app.knowledge_graph.base.store import GraphStore
-from app.knowledge_graph.base.types import RelationshipType, TraversalStrategy
+from app.knowledge_graph.base.types import TraversalStrategy
 
 logger = logging.getLogger("ghostforge.knowledge_graph.traversal")
 
@@ -76,8 +76,16 @@ class GraphTraversalEngine:
         import time
         start_time = time.monotonic()
 
-        # Step 1: Find matching seed nodes
-        seed_nodes = self._store.query_nodes(query)
+        # Step 1: Find matching seed nodes (exact ID when provided, else text/filter search)
+        if query.root_entity_id is not None:
+            seed = self._store.get_node(query.root_entity_id)
+            seed_nodes = (
+                [seed]
+                if seed is not None and self._passes_filters(seed, query)
+                else []
+            )
+        else:
+            seed_nodes = self._store.query_nodes(query)
 
         if not seed_nodes:
             elapsed_ms = (time.monotonic() - start_time) * 1000
@@ -132,19 +140,12 @@ class GraphTraversalEngine:
         source_id: UUID,
         target_id: UUID,
         max_depth: int = 10,
+        organization_id: Optional[str] = None,
     ) -> Optional[GraphPath]:
-        """Find the shortest weighted path between two nodes.
-
-        Args:
-            source_id: Starting node ID.
-            target_id: Target node ID.
-            max_depth: Maximum search depth.
-
-        Returns:
-            GraphPath if found, None otherwise.
-        """
+        """Find the shortest weighted path between two nodes."""
         query = GraphQuery(
             query_text="",
+            organization_id=organization_id,
             max_depth=max_depth,
             limit=100,
         )
@@ -168,7 +169,7 @@ class GraphTraversalEngine:
         """Breadth-first search from a seed node."""
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return subgraph
         subgraph.add_node(seed)
 
@@ -203,7 +204,7 @@ class GraphTraversalEngine:
         """Depth-first search from a seed node."""
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return subgraph
         subgraph.add_node(seed)
 
@@ -236,7 +237,7 @@ class GraphTraversalEngine:
         """BFS from seed, prioritizing higher-weight edges."""
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return subgraph
         subgraph.add_node(seed)
 
@@ -286,7 +287,7 @@ class GraphTraversalEngine:
         """
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return GraphResult(
                 subgraph=subgraph, query=query,
                 traversal_time_ms=0, total_entities_found=0, strategy_used="shortest_path",
@@ -316,6 +317,10 @@ class GraphTraversalEngine:
                 neighbor_id = rel.target_id if rel.source_id == current_id else rel.source_id
                 can_traverse = rel.bidirectional or rel.source_id == current_id
                 if not can_traverse or neighbor_id in visited:
+                    continue
+
+                neighbor = self._store.get_node(neighbor_id)
+                if not self._passes_filters(neighbor, query):
                     continue
 
                 # Edge weight: 1.0 - rel.weight (so higher weight = shorter distance)
@@ -359,7 +364,7 @@ class GraphTraversalEngine:
         """
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return subgraph
         subgraph.add_node(seed)
 
@@ -380,7 +385,7 @@ class GraphTraversalEngine:
                     continue
 
                 neighbor = self._store.get_node(neighbor_id)
-                if neighbor is None:
+                if not self._passes_filters(neighbor, query):
                     continue
 
                 visited.add(neighbor_id)
@@ -420,7 +425,7 @@ class GraphTraversalEngine:
         """
         subgraph = Subgraph(root_node_id=seed_id)
         seed = self._store.get_node(seed_id)
-        if seed is None:
+        if not self._passes_filters(seed, query):
             return subgraph
         subgraph.add_node(seed)
 
@@ -430,9 +435,9 @@ class GraphTraversalEngine:
         for rel in seed_rels:
             nid = rel.target_id if rel.source_id == seed_id else rel.source_id
             if rel.bidirectional or rel.source_id == seed_id:
-                seed_neighbors.add(nid)
                 neighbor = self._store.get_node(nid)
-                if neighbor:
+                if self._passes_filters(neighbor, query):
+                    seed_neighbors.add(nid)
                     subgraph.add_node(neighbor)
                     subgraph.add_relationship(rel)
 
@@ -448,13 +453,19 @@ class GraphTraversalEngine:
                 if not can_traverse:
                     continue
 
+                candidate_node = self._store.get_node(nid)
+                if not self._passes_filters(candidate_node, query):
+                    continue
+
                 # Check shared neighbor count (community signal)
                 nid_rels = self._store.get_relationships(nid, query.relationship_types)
                 nid_neighbors = set()
                 for r in nid_rels:
                     other = r.target_id if r.source_id == nid else r.source_id
                     if other != seed_id and (r.bidirectional or r.source_id == nid):
-                        nid_neighbors.add(other)
+                        other_node = self._store.get_node(other)
+                        if self._passes_filters(other_node, query):
+                            nid_neighbors.add(other)
 
                 shared = len(seed_neighbors & nid_neighbors)
                 union = len(seed_neighbors | nid_neighbors)
@@ -462,10 +473,8 @@ class GraphTraversalEngine:
 
                 if jaccard > 0.3:  # Community threshold
                     jaccard_scores.append((jaccard, nid))
-                    node = self._store.get_node(nid)
-                    if node:
-                        subgraph.add_node(node)
-                        subgraph.add_relationship(rel)
+                    subgraph.add_node(candidate_node)
+                    subgraph.add_relationship(rel)
 
         subgraph.total_nodes_reachable = len(jaccard_scores)
         return subgraph
@@ -521,8 +530,10 @@ class GraphTraversalEngine:
     # ======================================================================
 
     def _passes_filters(self, node: Optional[EntityNode], query: GraphQuery) -> bool:
-        """Check if a node passes the query's confidence/importance thresholds."""
+        """Check if a node passes tenant, confidence, and importance filters."""
         if node is None:
+            return False
+        if query.organization_id is not None and node.organization_id != query.organization_id:
             return False
         if node.confidence < query.min_confidence:
             return False

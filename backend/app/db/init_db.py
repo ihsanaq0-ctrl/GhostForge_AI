@@ -5,7 +5,7 @@ import logging
 from sqlalchemy import text
 
 from app.db.session import engine
-from app.models.base import Base
+from app.models import Base  # noqa: F401 — ensure all ORM models are registered on Base.metadata
 
 logger = logging.getLogger(__name__)
 

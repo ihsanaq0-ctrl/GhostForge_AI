@@ -9,7 +9,7 @@ metadata:
 data:
   # Application
   APP_NAME: "GhostForge AI"
-  APP_ENV: "production"
+  ENVIRONMENT: "production"
   LOG_LEVEL: "info"
 
   # Database — password injected via Secret, URL assembled in pod spec

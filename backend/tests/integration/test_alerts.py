@@ -296,7 +296,7 @@ class TestAlertEndpoints:
     ):
         """Test getting alert statistics."""
         response = await client.get(
-            "/api/v1/alerts/stats/overview",
+            "/api/v1/alerts/summary",
             headers={"Authorization": f"Bearer {access_token}"},
         )
 
@@ -311,6 +311,8 @@ class TestAlertEndpoints:
 @pytest.mark.asyncio
 class TestAlertService:
     """Unit tests for AlertService."""
+
+    ORG_ID = 1
 
     async def test_ingest_alerts_deduplication(self, db: AsyncSession):
         """Test AlertService deduplication logic."""
@@ -328,12 +330,12 @@ class TestAlertService:
         ]
 
         # First ingestion
-        result1 = await service.ingest_alerts(alerts_data)
+        result1 = await service.ingest_alerts(alerts_data, self.ORG_ID)
         assert result1["ingested"] == 1
         assert result1["duplicates"] == 0
 
         # Second ingestion (same alert)
-        result2 = await service.ingest_alerts(alerts_data)
+        result2 = await service.ingest_alerts(alerts_data, self.ORG_ID)
         assert result2["ingested"] == 0
         assert result2["duplicates"] == 1
 
@@ -348,23 +350,20 @@ class TestAlertService:
 
         # Valid transition: new → investigating
         result = await service.update_alert_status(
-            alert_id,
-            AlertStatus.INVESTIGATING,
+            alert_id, AlertStatus.INVESTIGATING, self.ORG_ID,
         )
         assert result.status == AlertStatus.INVESTIGATING
 
         # Valid transition: investigating → resolved
         result = await service.update_alert_status(
-            alert_id,
-            AlertStatus.RESOLVED,
+            alert_id, AlertStatus.RESOLVED, self.ORG_ID,
         )
         assert result.status == AlertStatus.RESOLVED
 
         # Invalid transition: resolved → investigating (terminal state)
         with pytest.raises(ValueError):
             await service.update_alert_status(
-                alert_id,
-                AlertStatus.INVESTIGATING,
+                alert_id, AlertStatus.INVESTIGATING, self.ORG_ID,
             )
 
     async def test_mark_false_positive(
@@ -377,9 +376,8 @@ class TestAlertService:
         alert_id = test_alerts[0].id
 
         result = await service.mark_false_positive(
-            alert_id,
-            reason="test event",
-            feedback="not a real threat",
+            alert_id, reason="test event",
+            organization_id=self.ORG_ID, feedback="not a real threat",
         )
 
         assert result.is_false_positive is True

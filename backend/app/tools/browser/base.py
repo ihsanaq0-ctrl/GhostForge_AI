@@ -8,25 +8,33 @@ Provides:
 - URL safety validation + route interception to prevent SSRF
 """
 
+import asyncio
 import base64
 import ipaddress
 import logging
+import socket
 from abc import abstractmethod
-from datetime import datetime
-from typing import Any, Dict, List, Optional, Set
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlparse
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolMetadata
+from app.tools.base.models import ToolExecutionRequest, ToolExecutionResult, ToolHealthReport, ToolMetadata
 from app.tools.base.tool import BaseTool
 from app.tools.base.types import ExecutionStatus, ToolStatus
 
 
 # ── SSRF / URL safety ────────────────────────────────────────────────────
 
-# Cloud metadata endpoints that should never be accessed by the browser
+# Cloud metadata endpoints and internal hostnames that should never be accessed
 _BLOCKED_HOSTS: Set[str] = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+    "0.0.0.0",
     "169.254.169.254",       # AWS / GCP / Azure metadata
     "169.254.170.2",         # AWS ECS metadata
     "fd00:ec2::254",         # AWS metadata (IPv6)
@@ -35,44 +43,98 @@ _BLOCKED_HOSTS: Set[str] = {
     "metadata",              # GCP metadata alias
 }
 
-# Private / internal IP ranges that should not be navigated to
-_BLOCKED_NETWORKS: List[str] = [
-    "10.0.0.0/8",
-    "172.16.0.0/12",
-    "192.168.0.0/16",
-    "127.0.0.0/8",           # localhost
-    "::1/128",               # localhost IPv6
-    "fc00::/7",              # unique-local IPv6
-]
+_BLOCKED_SUFFIXES: Tuple[str, ...] = (
+    ".internal",
+    ".local",
+    ".localhost",
+    ".localdomain",
+    ".arpa",
+)
+
+# Private / internal / reserved IP ranges (IPv4 + IPv6)
+_BLOCKED_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+        "::/128",
+        "::1/128",
+        "::ffff:0:0/96",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+    )
+)
+
+
+def _is_public_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True only if *addr* is a globally routable public IP."""
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        return _is_public_ip(addr.ipv4_mapped)
+    if not addr.is_global:
+        return False
+    return not any(addr in network for network in _BLOCKED_NETWORKS)
 
 
 def _is_safe_url(url: str) -> bool:
-    """Check that a URL does not point to an internal or dangerous host.
+    """Validate URL scheme, hostname, and resolved DNS IPs against SSRF targets.
 
-    Returns True if the URL is safe to navigate to, False otherwise.
+    Fails closed when the URL is malformed, resolves to private/internal/metadata
+    ranges, or cannot be resolved via DNS.
     """
-    # Quick hostname extraction from URL
-    import re
-    match = re.match(r"^https?://([^:/?#]+)", url.strip())
-    if not match:
-        return False  # not a valid HTTP(S) URL
-
-    host = match.group(1).lower()
-
-    # Check blocked hosts
-    if host in _BLOCKED_HOSTS:
+    if not url or not isinstance(url, str):
         return False
 
-    # Check blocked networks (only for IP addresses)
     try:
-        addr = ipaddress.ip_address(host)
-        for network_cidr in _BLOCKED_NETWORKS:
-            if addr in ipaddress.ip_network(network_cidr):
-                return False
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return False
+
+    host = parsed.hostname.lower().rstrip(".").strip("[]")
+    if not host or host in _BLOCKED_HOSTS or any(host.endswith(suffix) for suffix in _BLOCKED_SUFFIXES):
+        return False
+
+    # Check literal IP directly (including IPv6 / IPv4-mapped)
+    try:
+        literal_ip = ipaddress.ip_address(host.split("%")[0])
+        return _is_public_ip(literal_ip)
     except ValueError:
-        # Not an IP — hostname. Check it doesn't resolve to a private IP
-        # at navigation time (Playwright route interception handles this).
         pass
+
+    # Resolve hostname DNS records and ensure EVERY address is public
+    try:
+        addr_infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+        if not addr_infos:
+            addr_infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+
+    if not addr_infos:
+        return False
+
+    for info in addr_infos:
+        raw_ip = info[4][0].split("%")[0]
+        try:
+            resolved_ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            return False
+        if not _is_public_ip(resolved_ip):
+            return False
 
     return True
 
@@ -188,9 +250,10 @@ class BaseBrowserTool(BaseTool):
         return context
 
     async def _handle_route(self, route: Any) -> None:
-        """Playwright route handler — blocks requests to unsafe hosts."""
+        """Playwright route handler — blocks requests (including redirects) to unsafe hosts."""
         url = route.request.url
-        if not _is_safe_url(url):
+        is_safe = await asyncio.to_thread(_is_safe_url, url)
+        if not is_safe:
             self._logger.warning(f"Blocked browser request to unsafe URL: {url}")
             await route.abort("blockedbyclient")
         else:
@@ -249,7 +312,7 @@ class BaseBrowserTool(BaseTool):
         Returns:
             ToolExecutionResult with browser output
         """
-        started_at = datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         self._mark_busy(str(request.tool_execution_id))
 
         try:
@@ -289,6 +352,17 @@ class BaseBrowserTool(BaseTool):
             return result
 
         try:
+            target_url = request.parameters.get("url")
+            if target_url is not None and not await asyncio.to_thread(_is_safe_url, str(target_url)):
+                result = self._build_result(
+                    request=request,
+                    status=ExecutionStatus.FAILED,
+                    error=f"Blocked unsafe URL: {target_url}",
+                    started_at=started_at,
+                )
+                self._mark_ready()
+                return result
+
             browser_result = await self._run_action(
                 request.action, request.parameters
             )
@@ -345,7 +419,7 @@ class BaseBrowserTool(BaseTool):
                 status=ToolStatus.READY,
                 checks={"playwright_installed": False, "browser_launched": False},
                 message=self._config_message or "Playwright not available",
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )
 
         browser_ok = self._browser is not None and self._browser.is_connected()
@@ -358,7 +432,7 @@ class BaseBrowserTool(BaseTool):
                 "browser_launched": browser_ok,
             },
             message="Browser ready" if browser_ok else "Browser not yet launched (lazy init)",
-            checked_at=dt.utcnow().replace(tzinfo=None),
+            checked_at=dt.now(timezone.utc).replace(tzinfo=None),
         )
 
     async def shutdown(self) -> None:

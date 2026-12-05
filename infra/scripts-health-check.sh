@@ -32,12 +32,12 @@ log_check() {
 
 log_pass() {
     echo -e "${GREEN}✓ PASS${NC}: $*" | tee -a "$HEALTH_REPORT"
-    ((PASSED_CHECKS++))
+    PASSED_CHECKS=$((PASSED_CHECKS + 1))
 }
 
 log_fail() {
     echo -e "${RED}✗ FAIL${NC}: $*" | tee -a "$HEALTH_REPORT"
-    ((FAILED_CHECKS++))
+    FAILED_CHECKS=$((FAILED_CHECKS + 1))
 }
 
 log_warn() {
@@ -112,11 +112,15 @@ fi
 log_header "Qdrant Health Check"
 
 if command -v curl &> /dev/null; then
-    if curl -s -f http://localhost:6333/health > /dev/null 2>&1; then
+    if curl -s -f http://localhost:6333/healthz > /dev/null 2>&1; then
         log_pass "Qdrant is accessible"
-        
+
         # Check collections
-        QDRANT_COLLECTIONS=$(curl -s -H "api-key: qdrant-api-key-change-me" \
+        QDRANT_HEADERS=()
+        if [[ -n "${QDRANT_API_KEY:-}" ]]; then
+            QDRANT_HEADERS=(-H "api-key: ${QDRANT_API_KEY}")
+        fi
+        QDRANT_COLLECTIONS=$(curl -s "${QDRANT_HEADERS[@]}" \
             http://localhost:6333/collections 2>/dev/null | jq '.result.collections | length' 2>/dev/null || echo "0")
         log_check "Collections: $QDRANT_COLLECTIONS"
     else

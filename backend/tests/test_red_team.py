@@ -59,7 +59,8 @@ class TestRedTeamAgent:
             "target": "web-01", "vuln_type": "rce",
         }))
         assert result.status.value == "success"
-        assert result.output.get("exploitation_attempted") is True
+        assert result.output.get("exploitation_attempted") is False
+        assert result.output.get("status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_handoff(self):
@@ -120,7 +121,7 @@ class TestC2Agent:
     async def test_initialize(self):
         agent = C2Agent()
         await agent.initialize()
-        assert agent.metadata.name == "c2"
+        assert agent.metadata.name == "c2-agent"
         assert AgentCapability.C2_OPERATIONS in agent.metadata.capabilities
 
     @pytest.mark.asyncio
@@ -130,7 +131,7 @@ class TestC2Agent:
             "framework": "sliver", "domain": "test.ghostforge.io",
         }))
         assert result.status.value == "success"
-        assert result.output.get("status") == "deployed"
+        assert result.output.get("status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_teardown(self):
@@ -139,7 +140,7 @@ class TestC2Agent:
             "framework": "sliver", "deployment_id": "dep-001",
         }))
         assert result.status.value == "success"
-        assert result.output.get("status") == "destroyed"
+        assert result.output.get("status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_generate_payload(self):
@@ -148,6 +149,7 @@ class TestC2Agent:
             "format": "exe", "target_os": "windows",
         }))
         assert result.status.value == "success"
+        assert result.output.get("status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_monitor_beacons(self):
@@ -156,14 +158,15 @@ class TestC2Agent:
             "framework": "sliver", "deployment_id": "dep-001",
         }))
         assert result.status.value == "success"
-        assert "beacon_details" in result.output
+        assert result.output.get("beacon_details") == []
+        assert result.output.get("status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_opsec(self):
         agent = C2Agent()
         result = await agent.execute(make_context("opsec", {}))
         assert result.status.value == "success"
-        assert len(result.output.get("checks", [])) > 0
+        assert result.output.get("overall_status") == "unavailable"
 
     @pytest.mark.asyncio
     async def test_health_check(self):
@@ -198,6 +201,8 @@ class TestPayloadGeneratorAgent:
             "encoding": "base64", "payload_data": "test",
         }))
         assert result.status.value == "success"
+        assert result.output.get("result") == "dGVzdA=="
+        assert result.output.get("status") == "encoded"
 
     @pytest.mark.asyncio
     async def test_evasion_check(self):

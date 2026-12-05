@@ -2,7 +2,7 @@
 
 from typing import Dict, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ServiceStatusSchema(BaseModel):
@@ -22,19 +22,20 @@ class HealthCheckResponseSchema(BaseModel):
         description="Status of each service"
     )
 
-    class Config:
-        """Pydantic config."""
-
-        example = {
-            "status": "healthy",
-            "version": "1.0.0",
-            "timestamp": "2024-01-01T00:00:00",
-            "services": {
-                "database": {
-                    "status": "healthy",
-                    "details": "PostgreSQL connected",
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "status": "healthy",
+                "version": "1.0.0",
+                "timestamp": "2024-01-01T00:00:00",
+                "services": {
+                    "database": {
+                        "status": "healthy",
+                        "details": "PostgreSQL connected",
+                    },
+                    "redis": {"status": "healthy", "details": "Redis connected"},
+                    "qdrant": {"status": "healthy", "details": "Qdrant connected"},
                 },
-                "redis": {"status": "healthy", "details": "Redis connected"},
-                "qdrant": {"status": "healthy", "details": "Qdrant connected"},
-            },
+            }
         }
+    )

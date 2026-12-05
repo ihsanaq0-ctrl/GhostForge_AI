@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { Suspense, useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Card, { CardContent } from '@/components/Card';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
@@ -8,7 +9,9 @@ import { api } from '@/lib/api';
 import { SEVERITY_COLORS, STATUS_COLORS } from '@/lib/constants';
 import type { AlertPaginatedResponse, AlertDetailResponse, AlertStatsResponse } from '@/lib/types';
 
-export default function AlertsPage() {
+function AlertsPageInner() {
+  const searchParams = useSearchParams();
+  const initialIdParam = searchParams.get('id');
   const [data, setData] = useState<AlertPaginatedResponse | null>(null);
   const [stats, setStats] = useState<AlertStatsResponse | null>(null);
   const [selected, setSelected] = useState<AlertDetailResponse | null>(null);
@@ -23,7 +26,7 @@ export default function AlertsPage() {
     try {
       const [alerts, alertStats] = await Promise.all([
         api.get<AlertPaginatedResponse>(`/api/v1/alerts?limit=20&page=${page}${filter ? `&status=${filter}` : ''}`),
-        api.get<AlertStatsResponse>('/api/v1/alerts/stats/overview'),
+        api.get<AlertStatsResponse>('/api/v1/alerts/summary'),
       ]);
       setData(alerts);
       setStats(alertStats);
@@ -36,12 +39,32 @@ export default function AlertsPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  const loadDetail = async (id: number) => {
+  const loadDetail = useCallback(async (id: number) => {
     try {
       const detail = await api.get<AlertDetailResponse>(`/api/v1/alerts/${id}`);
       setSelected(detail);
-    } catch { /* ignore */ }
-  };
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : `Failed to load alert #${id}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialIdParam) {
+      const parsedId = Number(initialIdParam);
+      if (Number.isInteger(parsedId) && parsedId > 0) {
+        void loadDetail(parsedId);
+      }
+    }
+  }, [initialIdParam, loadDetail]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selected]);
 
   return (
     <div className="container py-8 space-y-6">
@@ -54,21 +77,16 @@ export default function AlertsPage() {
       </div>
 
       {loading ? (
-        <>
-          <div className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-4">
-              {Array.from({length: 4}).map((_, i) => (
-                <div key={i} className="h-24 animate-pulse rounded-xl bg-cyberdark-200" />
-              ))}
-            </div>
-            {Array.from({length: 5}).map((_, i) => (
-              <div key={i} className="h-16 animate-pulse rounded-lg bg-cyberdark-100" />
+        <div className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-4">
+            {Array.from({length: 4}).map((_, i) => (
+              <div key={i} className="h-24 animate-pulse rounded-xl bg-cyberdark-200" />
             ))}
           </div>
-          <div className="flex justify-center py-12">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-ghostforge-200 border-t-ghostforge-600" />
-          </div>
-        </>
+          {Array.from({length: 5}).map((_, i) => (
+            <div key={i} className="h-16 animate-pulse rounded-lg bg-cyberdark-100" />
+          ))}
+        </div>
       ) : (
         <>
           {stats && (
@@ -154,12 +172,18 @@ export default function AlertsPage() {
           )}
 
           {selected && (
-            <div className="fixed inset-0 z-50 flex justify-end">
+            <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Alert detail">
               <div className="bg-black/30 flex-1" onClick={() => setSelected(null)} />
-              <div className="w-full max-w-lg bg-white shadow-xl overflow-y-auto">
-                <div className="border-b border-cyberdark-200 px-6 py-4 flex items-center justify-between">
-                  <h2 className="text-lg font-semibold text-cyberdark-900">Alert Detail</h2>
-                  <button onClick={() => setSelected(null)} className="text-cyberdark-400 hover:text-cyberdark-600">&times;</button>
+              <div className="w-full max-w-lg bg-white dark:bg-dark-card shadow-xl overflow-y-auto">
+                <div className="border-b border-cyberdark-200 dark:border-dark-muted px-6 py-4 flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-cyberdark-900 dark:text-dark-primary">Alert Detail</h2>
+                  <button
+                    onClick={() => setSelected(null)}
+                    aria-label="Close alert detail"
+                    className="text-cyberdark-400 hover:text-cyberdark-600 text-xl leading-none px-1"
+                  >
+                    &times;
+                  </button>
                 </div>
                 <div className="p-6 space-y-4">
                   <div className="flex gap-2">
@@ -208,5 +232,19 @@ export default function AlertsPage() {
         </>
       )}
     </div>
+  );
+}
+
+export default function AlertsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container py-8 flex justify-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-ghostforge-200 border-t-ghostforge-600" />
+        </div>
+      }
+    >
+      <AlertsPageInner />
+    </Suspense>
   );
 }

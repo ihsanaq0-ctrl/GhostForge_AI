@@ -3,8 +3,10 @@
 # ============================================================================
 .env
 .env.local
-.env.*.local
-!.env.example
+.env.*
+!*.env.example
+backend/.env
+frontend/.env.local
 *.key
 *.pem
 *.pfx
@@ -62,7 +64,6 @@ poetry.lock
 # NODE.JS / JAVASCRIPT / TYPESCRIPT
 # ============================================================================
 node_modules/
-package-lock.json
 yarn.lock
 pnpm-lock.yaml
 npm-debug.log*
@@ -168,3 +169,6 @@ temp/
 ~$*.md
 ~$*.doc
 ~$*.docx
+
+# TypeScript incremental build cache
+*.tsbuildinfo

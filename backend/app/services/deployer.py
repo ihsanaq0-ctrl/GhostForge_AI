@@ -80,16 +80,13 @@ class DockerDeployer:
     # ------------------------------------------------------------------
 
     async def deploy(self, service_name: str, config: Optional[Dict[str, Any]] = None) -> Tuple[bool, str]:
-        """Deploy a service container.
+        """Deploy a predefined service container (no caller container overrides permitted)."""
+        if config:
+            return False, "Custom container configuration overrides are disabled for security."
 
-        Args:
-            service_name: e.g. "wazuh", "velociraptor", "misp"
-            config: Overrides for the service definition
-
-        Returns:
-            (success, message)
-        """
         async with self._lock:
+            await self._ensure_client()
+
             # Check concurrent limit
             if len(self._deployments) >= self.MAX_CONCURRENT:
                 return False, f"Max concurrent deployments ({self.MAX_CONCURRENT}) reached. Tear one down first."
@@ -98,66 +95,65 @@ class DockerDeployer:
             if service_name in self._deployments:
                 dep = self._deployments[service_name]
                 try:
-                    container = self._client.containers.get(dep.container_id)
+                    container = await asyncio.to_thread(self._client.containers.get, dep.container_id)
                     if container.status == "running":
                         return True, f"{service_name} is already deployed (container: {dep.container_id[:12]})"
                 except NotFound:
                     pass  # stale record — redeploy
 
-            # Get service definition
+            # Get service definition (strictly predefined)
             svc = _SERVICE_DEFINITIONS.get(service_name)
             if svc is None:
                 return False, f"Unknown service: {service_name}. Available: {', '.join(_SERVICE_DEFINITIONS.keys())}"
 
-            merged = {**svc, **(config or {})}
-            image = merged["image"]
+            image = svc["image"]
 
-            # ── Image allowlist check ──────────────────────────────
+            # Strict image allowlist check (no catch-all docker.io/)
             allowed_prefixes = {
-                "wazuh/", "ghcr.io/velociraptor/", "harvarditsecurity/",
-                "metasploitframework/", "gophish/", "ollama/",
-                "docker.io/",  # catch-all for official Docker Hub images
+                "wazuh/wazuh-manager:",
+                "ghcr.io/velociraptor/velociraptor:",
+                "harvarditsecurity/misp:",
+                "metasploitframework/metasploit-framework:",
+                "gophish/gophish:",
+                "ollama/ollama:",
             }
             if not any(image.startswith(prefix) for prefix in allowed_prefixes):
                 logger.warning(f"Blocked deployment of non-allowlisted image: {image}")
                 return False, f"Image '{image}' is not in the deployment allowlist."
 
             try:
-                # Pull image
                 logger.info(f"Pulling image: {image}")
-                self._client.images.pull(image)
+                await asyncio.to_thread(self._client.images.pull, image)
             except Exception as e:
                 logger.warning(f"Image pull failed (may already exist): {e}")
 
-            # Build container config with security hardening
             container_config = {
                 "image": image,
                 "name": f"ghostforge-{service_name}-{int(time.time())}",
                 "detach": True,
-                "ports": merged.get("ports", {}),
-                "environment": merged.get("environment", {}),
-                "volumes": merged.get("volumes", {}),
-                "network": merged.get("network", "ghostforge-network"),
+                "ports": dict(svc.get("ports", {})),
+                "environment": dict(svc.get("environment", {})),
+                "volumes": dict(svc.get("volumes", {})),
+                "network": svc.get("network", "ghostforge-network"),
                 "restart_policy": {"Name": "unless-stopped"},
-                # ── Security hardening ──────────────────────────────
-                "read_only": True,                     # read-only root filesystem
-                "cap_drop": ["ALL"],                    # drop all Linux capabilities
-                "security_opt": ["no-new-privileges:true"],  # prevent privilege escalation
-                "tmpfs": {"/tmp": "size=64M"},          # writable tmpfs for /tmp
+                # Security hardening
+                "read_only": True,
+                "cap_drop": ["ALL"],
+                "security_opt": ["no-new-privileges:true"],
+                "tmpfs": {"/tmp": "size=64M"},
             }
 
-            # Resource limits
-            limits = merged.get("limits", {})
+            limits = svc.get("limits", {})
             if limits:
                 container_config["mem_limit"] = limits.get("memory", "2g")
                 container_config["nano_cpus"] = limits.get("cpu", 1) * 1_000_000_000
 
             try:
-                container = self._client.containers.run(**container_config)
+                container = await asyncio.to_thread(self._client.containers.run, **container_config)
                 dep = Deployment(
                     service_name=service_name,
                     container_id=container.id,
-                    config=merged,
+                    config=dict(svc),
                     created_at=time.time(),
                 )
                 self._deployments[service_name] = dep
@@ -177,13 +173,13 @@ class DockerDeployer:
             return False, f"{service_name} is not deployed"
 
         try:
-            container = self._client.containers.get(dep.container_id)
-            container.stop(timeout=10)
-            container.remove()
+            await self._ensure_client()
+            container = await asyncio.to_thread(self._client.containers.get, dep.container_id)
+            await asyncio.to_thread(container.stop, timeout=10)
+            await asyncio.to_thread(container.remove)
             logger.info(f"Tore down {service_name} (container: {dep.container_id[:12]})")
             return True, f"{service_name} torn down"
         except NotFound:
-            # Container already gone — just remove tracking
             return True, f"{service_name} already removed"
         except DockerException as e:
             return False, f"Teardown failed: {e}"
@@ -196,9 +192,14 @@ class DockerDeployer:
                 return {"status": "not_deployed", "service_name": service_name}
 
             try:
-                container = self._client.containers.get(dep.container_id)
+                await self._ensure_client()
+                container = await asyncio.to_thread(self._client.containers.get, dep.container_id)
                 status = container.status
-                logs = container.logs(tail=20).decode("utf-8", errors="replace") if status == "running" else ""
+                logs = (
+                    (await asyncio.to_thread(container.logs, tail=20)).decode("utf-8", errors="replace")
+                    if status == "running"
+                    else ""
+                )
                 return {
                     "status": status,
                     "service_name": service_name,
@@ -216,7 +217,8 @@ class DockerDeployer:
             results = []
             for name, dep in list(self._deployments.items()):
                 try:
-                    container = self._client.containers.get(dep.container_id)
+                    await self._ensure_client()
+                    container = await asyncio.to_thread(self._client.containers.get, dep.container_id)
                     results.append({
                         "name": name,
                         "container_id": dep.container_id[:12],
@@ -231,7 +233,7 @@ class DockerDeployer:
         """Check Docker daemon and deployment health."""
         try:
             await self._ensure_client()
-            info = self._client.info()
+            info = await asyncio.to_thread(self._client.info)
             deployments = await self.list_deployments()
             return {
                 "healthy": True,
@@ -247,16 +249,15 @@ class DockerDeployer:
     # ------------------------------------------------------------------
 
     async def _ensure_client(self) -> None:
-        """Lazy-init Docker client."""
+        """Lazy-init Docker client without blocking the event loop."""
         if self._client is None:
             try:
-                self._client = docker.from_env()
-                self._client.ping()
+                client = await asyncio.to_thread(docker.from_env)
+                await asyncio.to_thread(client.ping)
+                self._client = client
                 logger.warning(
                     "DockerDeployer connected to the Docker daemon socket. "
-                    "This grants the application root-level access to the host. "
-                    "Restrict deployer access via RBAC and ensure the API is "
-                    "not exposed to untrusted users."
+                    "Restrict deployer access via RBAC and UNSAFE_FEATURES_ENABLED."
                 )
             except DockerException as e:
                 logger.warning(f"Docker not available: {e}")

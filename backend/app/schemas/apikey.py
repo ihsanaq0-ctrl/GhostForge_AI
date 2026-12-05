@@ -3,7 +3,7 @@
 from typing import Optional
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class APIKeyBase(BaseModel):
@@ -37,8 +37,7 @@ class APIKeyResponse(APIKeyBase):
     last_used_at: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class APIKeyCreateResponse(APIKeyBase):
@@ -53,8 +52,7 @@ class APIKeyCreateResponse(APIKeyBase):
     expires_at: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class APIKeyListResponse(APIKeyBase):
@@ -67,5 +65,4 @@ class APIKeyListResponse(APIKeyBase):
     last_used_at: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)

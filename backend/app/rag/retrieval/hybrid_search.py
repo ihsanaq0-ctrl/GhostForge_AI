@@ -75,17 +75,31 @@ class HybridSearchEngine:
         """Semantic search via Qdrant."""
         self._logger.debug("Starting semantic search")
 
-        # Search Qdrant
+        # Search Qdrant with tenant/metadata filters
+        filters: Dict[str, Any] = {}
+        if request.organization_id is not None:
+            filters["organization_id"] = request.organization_id
+        if request.memory_types:
+            filters["memory_types"] = request.memory_types
+        if request.tags:
+            filters["tags"] = request.tags
+
         candidates = await self._qdrant_backend.semantic_search(
             query_embedding=query_embedding,
             limit=request.limit,
+            filters=filters or None,
         )
 
-        # Hydrate records
+        # Hydrate records with tenant check
         records = {}
         for candidate in candidates:
             record = await self._memory_manager.retrieve_memory(candidate.memory_id)
             if record:
+                if (
+                    request.organization_id is not None
+                    and str(record.metadata.organization_id) != str(request.organization_id)
+                ):
+                    continue
                 records[candidate.memory_id] = record
 
         self._logger.debug(

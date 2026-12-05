@@ -16,6 +16,10 @@ from app.models.approval import ApprovalRequest, ApprovalVote, ApprovalWorkflow,
 from app.models.experience import ExperienceRecord
 from app.models.memory_record import MemoryRecordModel
 from app.models.rl_experience import RlExperience
+from app.models.rules_of_engagement import RuleOfEngagement
+from app.models.report import AfterActionReport
+from app.models.campaign import Campaign, CampaignState
+from app.models.deployment import Deployment, DeploymentState
 
 __all__ = [
     "Base",
@@ -58,4 +62,10 @@ __all__ = [
     "ApprovalActionType",
     "ExperienceRecord",
     "MemoryRecordModel",
+    "RuleOfEngagement",
+    "AfterActionReport",
+    "Campaign",
+    "CampaignState",
+    "Deployment",
+    "DeploymentState",
 ]

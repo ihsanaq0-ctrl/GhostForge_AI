@@ -1,4 +1,5 @@
 import { Metadata } from 'next';
+import Link from 'next/link';
 import Card, { CardContent } from '@/components/Card';
 
 export const metadata: Metadata = {
@@ -17,15 +18,15 @@ export default function NotFound() {
               Page Not Found
             </h1>
             <p className="text-cyberdark-600">
-              The page you're looking for doesn't exist or has been moved.
+              The page you&apos;re looking for doesn&apos;t exist or has been moved.
             </p>
           </div>
-          <a
+          <Link
             href="/"
             className="inline-block rounded-lg bg-ghostforge-500 px-6 py-2 font-medium text-white transition-colors duration-200 hover:bg-ghostforge-600"
           >
             Back to Home
-          </a>
+          </Link>
         </CardContent>
       </Card>
     </div>

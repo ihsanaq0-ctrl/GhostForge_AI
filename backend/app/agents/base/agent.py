@@ -2,7 +2,7 @@
 
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import ClassVar, List
 from uuid import UUID
 
@@ -147,7 +147,7 @@ class BaseAgent(ABC):
         Returns:
             Populated AgentExecutionResult
         """
-        now = datetime.utcnow().replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         started = context.metadata.get("started_at", now)
         if isinstance(started, str):
             started = datetime.fromisoformat(started)
@@ -173,7 +173,7 @@ class BaseAgent(ABC):
         """
         self._runtime.status = AgentStatus.BUSY
         self._runtime.active_task_id = task_id
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.debug(
             "Agent marked busy",
             extra={
@@ -187,7 +187,7 @@ class BaseAgent(ABC):
         """Mark agent as idle."""
         self._runtime.status = AgentStatus.IDLE
         self._runtime.active_task_id = None
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.debug(
             "Agent marked idle",
             extra={
@@ -205,7 +205,7 @@ class BaseAgent(ABC):
         self._runtime.status = AgentStatus.ERROR
         self._runtime.error_message = error_message
         self._runtime.error_count += 1
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.error(
             "Agent marked error",
             extra={

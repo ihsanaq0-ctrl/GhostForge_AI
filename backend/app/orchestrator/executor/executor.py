@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
-from typing import Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from app.agents.base.types import AgentCapability
 from app.agents.registry.registry import AgentRegistry
 from app.orchestrator.base.models import ExecutionPlan, OrchestrationResult, PlanStep
 from app.orchestrator.base.types import ExecutionStrategy, TaskStatus
@@ -31,6 +33,8 @@ class ExecutionEngine:
         self,
         plan: ExecutionPlan,
         task_id: UUID,
+        organization_id: int = 0,
+        user_id: int = 0,
     ) -> OrchestrationResult:
         """Execute an orchestration plan.
 
@@ -59,17 +63,25 @@ class ExecutionEngine:
         )
 
         try:
-            # Execute based on strategy
+            # Execute based on strategy and track step outcomes
             if plan.execution_strategy == ExecutionStrategy.SEQUENTIAL:
-                await self._execute_sequential(plan, result)
+                step_outcomes = await self._execute_sequential(
+                    plan, result, organization_id=organization_id, user_id=user_id
+                )
             elif plan.execution_strategy == ExecutionStrategy.PARALLEL:
-                await self._execute_parallel(plan, result)
+                step_outcomes = await self._execute_parallel(
+                    plan, result, organization_id=organization_id, user_id=user_id
+                )
             else:  # HYBRID
-                await self._execute_hybrid(plan, result)
+                step_outcomes = await self._execute_hybrid(
+                    plan, result, organization_id=organization_id, user_id=user_id
+                )
 
             result.status = TaskStatus.COMPLETED
-            result.success = len(result.tool_execution_ids) > 0
-            result.completed_at = asyncio.get_event_loop().time()
+            has_success = any(step_outcomes)
+            all_succeeded = bool(step_outcomes) and all(step_outcomes)
+            result.success = len(result.tool_execution_ids) > 0 or (has_success and all_succeeded)
+            result.completed_at = datetime.now(timezone.utc)
 
             logger.info(
                 "Plan execution completed",
@@ -95,20 +107,20 @@ class ExecutionEngine:
         return result
 
     async def _execute_sequential(
-        self, plan: ExecutionPlan, result: OrchestrationResult
-    ) -> None:
-        """Execute steps sequentially.
-
-        Args:
-            plan: Plan to execute
-            result: Result accumulator
-        """
+        self,
+        plan: ExecutionPlan,
+        result: OrchestrationResult,
+        organization_id: int = 0,
+        user_id: int = 0,
+    ) -> List[bool]:
+        """Execute steps sequentially."""
         logger.info(
             "Executing plan sequentially",
             extra={"plan_id": str(plan.plan_id), "step_count": len(plan.steps)},
         )
 
         previous_results: Dict[str, Any] = {}
+        outcomes: List[bool] = []
 
         for i, step in enumerate(plan.steps):
             logger.info(
@@ -130,7 +142,12 @@ class ExecutionEngine:
                     "confidence": previous_results.get("confidence", 0.5),
                 }
 
-            step_result = await self.execute_step(step, plan.decision_id)
+            step_result = await self.execute_step(
+                step,
+                plan.decision_id,
+                organization_id=organization_id,
+                user_id=user_id,
+            )
 
             result.tool_execution_ids.extend(step_result.get("tool_execution_ids", []))
             result.memory_ids.extend(step_result.get("memory_ids", []))
@@ -142,23 +159,27 @@ class ExecutionEngine:
             if step_result.get("output"):
                 previous_results.update(step_result["output"] if isinstance(step_result["output"], dict) else {})
 
+            step_ok = bool(step_result.get("success", False))
+            outcomes.append(step_ok)
+
             # Stop if step failed
-            if not step_result.get("success", False):
+            if not step_ok:
                 logger.warning(
-                    f"Step failed, stopping sequential execution",
+                    "Step failed, stopping sequential execution",
                     extra={"step_id": str(step.step_id)},
                 )
                 break
 
-    async def _execute_parallel(
-        self, plan: ExecutionPlan, result: OrchestrationResult
-    ) -> None:
-        """Execute steps in parallel.
+        return outcomes
 
-        Args:
-            plan: Plan to execute
-            result: Result accumulator
-        """
+    async def _execute_parallel(
+        self,
+        plan: ExecutionPlan,
+        result: OrchestrationResult,
+        organization_id: int = 0,
+        user_id: int = 0,
+    ) -> List[bool]:
+        """Execute steps in parallel."""
         logger.info(
             "Executing plan in parallel",
             extra={"plan_id": str(plan.plan_id), "step_count": len(plan.steps)},
@@ -166,10 +187,17 @@ class ExecutionEngine:
 
         # Execute all steps concurrently
         tasks = [
-            self.execute_step(step, plan.decision_id) for step in plan.steps
+            self.execute_step(
+                step,
+                plan.decision_id,
+                organization_id=organization_id,
+                user_id=user_id,
+            )
+            for step in plan.steps
         ]
 
         step_results = await asyncio.gather(*tasks, return_exceptions=True)
+        outcomes: List[bool] = []
 
         # Aggregate results
         for step, step_result in zip(plan.steps, step_results):
@@ -178,6 +206,7 @@ class ExecutionEngine:
                     f"Step execution failed: {step_result}",
                     extra={"step_id": str(step.step_id)},
                 )
+                outcomes.append(False)
                 continue
 
             result.tool_execution_ids.extend(
@@ -185,24 +214,25 @@ class ExecutionEngine:
             )
             result.memory_ids.extend(step_result.get("memory_ids", []))
             result.findings[step.agent_type] = step_result.get("findings", {})
+            outcomes.append(bool(step_result.get("success", False)))
+
+        return outcomes
 
     async def _execute_hybrid(
-        self, plan: ExecutionPlan, result: OrchestrationResult
-    ) -> None:
-        """Execute steps with dependency-aware scheduling.
-
-        Args:
-            plan: Plan to execute
-            result: Result accumulator
-        """
+        self,
+        plan: ExecutionPlan,
+        result: OrchestrationResult,
+        organization_id: int = 0,
+        user_id: int = 0,
+    ) -> List[bool]:
+        """Execute steps with dependency-aware scheduling."""
         logger.info(
             "Executing plan with hybrid strategy",
             extra={"plan_id": str(plan.plan_id)},
         )
 
-        # Group steps by dependencies
-        step_map = {step.step_id: step for step in plan.steps}
         executed = set()
+        outcomes: List[bool] = []
 
         while len(executed) < len(plan.steps):
             # Find steps with all dependencies satisfied
@@ -222,7 +252,13 @@ class ExecutionEngine:
 
             # Execute ready steps in parallel
             tasks = [
-                self.execute_step(step, plan.decision_id) for step in ready_steps
+                self.execute_step(
+                    step,
+                    plan.decision_id,
+                    organization_id=organization_id,
+                    user_id=user_id,
+                )
+                for step in ready_steps
             ]
 
             step_results = await asyncio.gather(*tasks, return_exceptions=True)
@@ -234,6 +270,7 @@ class ExecutionEngine:
                         f"Step execution failed: {step_result}",
                         extra={"step_id": str(step.step_id)},
                     )
+                    outcomes.append(False)
                 else:
                     result.tool_execution_ids.extend(
                         step_result.get("tool_execution_ids", [])
@@ -244,11 +281,18 @@ class ExecutionEngine:
                     result.findings[step.agent_type] = step_result.get(
                         "findings", {}
                     )
+                    outcomes.append(bool(step_result.get("success", False)))
 
                 executed.add(step.step_id)
 
+        return outcomes
+
     async def execute_step(
-        self, step: PlanStep, decision_id: UUID
+        self,
+        step: PlanStep,
+        decision_id: UUID,
+        organization_id: int = 0,
+        user_id: int = 0,
     ) -> Dict:
         """Execute a single plan step via agent.
 
@@ -279,16 +323,19 @@ class ExecutionEngine:
                 )
                 return {"success": False, "error": "Agent not found"}
 
-            # Build execution context
+            # Build valid AgentExecutionContext with real capability and tenant info
             from app.agents.base.models import AgentExecutionContext
 
+            agent_caps = getattr(getattr(agent, "metadata", None), "capabilities", None)
+            capability = agent_caps[0] if agent_caps else AgentCapability.ORCHESTRATION
+
             context = AgentExecutionContext(
-                task_id=step.step_id,
-                capability=step.agent_type,
+                task_id=str(step.step_id),
+                capability=capability,
                 payload=step.parameters,
-                organization_id=None,
-                user_id=None,
-                correlation_id=None,
+                organization_id=int(organization_id or 0),
+                user_id=int(user_id or 0),
+                correlation_id=str(decision_id),
                 timeout_seconds=step.timeout_seconds,
                 metadata={"decision_id": str(decision_id)},
             )

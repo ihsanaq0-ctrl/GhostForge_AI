@@ -37,10 +37,19 @@ class ApprovalRequestRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session, ApprovalRequest)
 
-    async def get_with_votes(self, request_id: int) -> Optional[ApprovalRequest]:
-        """Get approval request with eager-loaded votes."""
+    async def get_with_votes(
+        self, request_id: int, organization_id: Optional[int] = None
+    ) -> Optional[ApprovalRequest]:
+        """Get approval request with eager-loaded votes, optionally scoped by org."""
+        conditions = [
+            self.model.id == request_id,
+            self.model.deleted_at.is_(None),
+        ]
+        if organization_id is not None:
+            conditions.append(self.model.organization_id == organization_id)
+
         stmt = select(self.model).where(
-            self.model.id == request_id
+            and_(*conditions)
         ).options(
             joinedload(self.model.votes),
         )
@@ -52,12 +61,15 @@ class ApprovalRequestRepository(BaseRepository):
         status: Optional[str] = None,
         action_type: Optional[str] = None,
         requested_by: Optional[int] = None,
+        organization_id: Optional[int] = None,
         page: int = 1,
         limit: int = 50,
     ) -> Tuple[List[ApprovalRequest], int]:
         """List approval requests with filtering and pagination."""
         conditions = [self.model.deleted_at.is_(None)]
 
+        if organization_id is not None:
+            conditions.append(self.model.organization_id == organization_id)
         if status:
             conditions.append(self.model.status == status)
         if action_type:
@@ -83,22 +95,41 @@ class ApprovalRequestRepository(BaseRepository):
 
         return requests, total
 
-    async def get_pending_count(self) -> int:
+    async def list_decided(self, organization_id: Optional[int] = None) -> List[ApprovalRequest]:
+        """List requests that have been decided (approved or denied)."""
+        conditions = [
+            self.model.status.in_(["approved", "denied"]),
+            self.model.deleted_at.is_(None),
+        ]
+        if organization_id is not None:
+            conditions.append(self.model.organization_id == organization_id)
+
+        stmt = select(self.model).where(and_(*conditions))
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+
+    async def get_pending_count(self, organization_id: Optional[int] = None) -> int:
         """Count all pending approvals."""
-        stmt = select(func.count(self.model.id)).where(
-            and_(
-                self.model.status == "pending",
-                self.model.deleted_at.is_(None),
-            )
-        )
+        conditions = [
+            self.model.status == "pending",
+            self.model.deleted_at.is_(None),
+        ]
+        if organization_id is not None:
+            conditions.append(self.model.organization_id == organization_id)
+
+        stmt = select(func.count(self.model.id)).where(and_(*conditions))
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 
-    async def get_stats(self) -> dict:
-        """Get approval statistics."""
+    async def get_stats(self, organization_id: Optional[int] = None) -> dict:
+        """Get approval statistics, optionally scoped to an organization."""
+        base_conditions = [self.model.deleted_at.is_(None)]
+        if organization_id is not None:
+            base_conditions.append(self.model.organization_id == organization_id)
+
         # Total by status
         status_stmt = select(self.model.status, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            and_(*base_conditions)
         ).group_by(self.model.status)
         status_result = {}
         for row in (await self.session.execute(status_stmt)).all():
@@ -107,7 +138,7 @@ class ApprovalRequestRepository(BaseRepository):
 
         # Total by type
         type_stmt = select(self.model.action_type, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            and_(*base_conditions)
         ).group_by(self.model.action_type)
         type_result = {}
         for row in (await self.session.execute(type_stmt)).all():
@@ -115,7 +146,7 @@ class ApprovalRequestRepository(BaseRepository):
             type_result[key] = row[1]
 
         # Total
-        total_stmt = select(func.count(self.model.id)).where(self.model.deleted_at.is_(None))
+        total_stmt = select(func.count(self.model.id)).where(and_(*base_conditions))
         total = (await self.session.execute(total_stmt)).scalar() or 0
 
         return {

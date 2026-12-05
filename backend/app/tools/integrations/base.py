@@ -8,8 +8,8 @@ All security tool adapters inherit from this class, gaining:
 
 import logging
 from abc import abstractmethod
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
@@ -17,10 +17,14 @@ from pydantic import BaseModel, Field
 from app.tools.base.models import (
     ToolExecutionRequest,
     ToolExecutionResult,
+    ToolHealthReport,
     ToolMetadata,
 )
 from app.tools.base.tool import BaseTool
 from app.tools.base.types import ExecutionStatus, ToolStatus
+
+if TYPE_CHECKING:
+    import httpx
 
 
 class IntegrationAlert(BaseModel):
@@ -125,7 +129,7 @@ class BaseIntegrationTool(BaseTool):
         Returns:
             ToolExecutionResult with output or error
         """
-        started_at = datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         self._mark_busy(str(request.tool_execution_id))
 
         try:
@@ -208,7 +212,7 @@ class BaseIntegrationTool(BaseTool):
                 status=ToolStatus.READY,  # Not ERROR — just unconfigured
                 checks={"configured": False},
                 message=self._config_message or "Not configured",
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )
 
         try:
@@ -221,7 +225,7 @@ class BaseIntegrationTool(BaseTool):
                 status=ToolStatus.READY if healthy else ToolStatus.ERROR,
                 checks={"api_reachable": healthy},
                 message=details.get("message", details.get("status", "unknown")),
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )
         except Exception as e:
             self._logger.error(
@@ -234,5 +238,5 @@ class BaseIntegrationTool(BaseTool):
                 status=ToolStatus.ERROR,
                 checks={"api_reachable": False},
                 message=str(e),
-                checked_at=dt.utcnow().replace(tzinfo=None),
+                checked_at=dt.now(timezone.utc).replace(tzinfo=None),
             )

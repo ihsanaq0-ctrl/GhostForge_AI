@@ -1,7 +1,7 @@
 """Primary retrieval interface for GhostForge AI agents."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 from uuid import UUID
 
@@ -83,7 +83,7 @@ class MemoryRetriever:
         Raises:
             ValueError: If query is empty or limit is invalid.
         """
-        start_time = datetime.utcnow()
+        start_time = datetime.now(timezone.utc)
 
         if not query_text or not query_text.strip():
             raise ValueError("Query text cannot be empty")
@@ -127,7 +127,7 @@ class MemoryRetriever:
             ranked_records = self._ranking_engine.rank(candidates, records_dict)
 
             # Step 4: Return result
-            elapsed_ms = (datetime.utcnow() - start_time).total_seconds() * 1000
+            elapsed_ms = (datetime.now(timezone.utc) - start_time).total_seconds() * 1000
 
             result = RetrievalResult(
                 query=request,

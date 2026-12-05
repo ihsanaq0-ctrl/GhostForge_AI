@@ -120,8 +120,10 @@ async def _run_nightly_training() -> None:
                     "last_training_at": None,
                 })()
 
+                from uuid import UUID
+                parsed_agent_id = UUID(str(agent_id_str))
                 update = await pipeline.train_agent_policy(
-                    agent_id_str, session, agent_model
+                    parsed_agent_id, session, type("AgentModel", (), {"id": agent_id_str})
                 )
                 if update:
                     logger.info(f"Agent {agent_id_str} trained to v{update.new_version}")

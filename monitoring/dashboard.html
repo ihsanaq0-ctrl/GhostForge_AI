@@ -1,0 +1,1331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GhostForge AI — System Monitoring</title>
+<style>
+/* === Fathom Information Design — Base === */
+:root {
+  --bg-primary: #fafaf9;
+  --bg-card: #ffffff;
+  --bg-alt: #f5f4f1;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #a8a29e;
+  --border: #e7e5e4;
+  --border-light: #f0efed;
+  --accent: #2563eb;
+  --accent-muted: #93b4f5;
+  --slate: #475569;
+  --slate-light: #94a3b8;
+  --warm-gray: #78716c;
+  --success: #16a34a;
+  --success-bg: #f0fdf4;
+  --warning: #d97706;
+  --warning-bg: #fffbeb;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --info: #0ea5e9;
+  --info-bg: #f0f9ff;
+  --chart-line: #2563eb;
+  --chart-fill: rgba(37, 99, 235, 0.08);
+  --chart-grid: #e7e5e4;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.04);
+  --shadow-card: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+  --font-serif: Georgia, 'Times New Roman', serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --transition: 150ms ease;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-primary: #1c1917;
+    --bg-card: #292524;
+    --bg-alt: #1e1b1a;
+    --text-primary: #fafaf9;
+    --text-secondary: #d6d3d1;
+    --text-muted: #78716c;
+    --border: #44403c;
+    --border-light: #3a3533;
+    --accent: #60a5fa;
+    --accent-muted: #3b82f6;
+    --slate: #94a3b8;
+    --slate-light: #64748b;
+    --warm-gray: #a8a29e;
+    --success: #4ade80;
+    --success-bg: rgba(22,163,74,0.12);
+    --warning: #fbbf24;
+    --warning-bg: rgba(217,119,6,0.12);
+    --danger: #f87171;
+    --danger-bg: rgba(220,38,38,0.12);
+    --info: #38bdf8;
+    --info-bg: rgba(14,165,233,0.12);
+    --chart-line: #60a5fa;
+    --chart-fill: rgba(96,165,250,0.1);
+    --chart-grid: #44403c;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,0.15);
+    --shadow-card: 0 1px 3px rgba(0,0,0,0.2), 0 1px 2px rgba(0,0,0,0.15);
+  }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+/* === Header === */
+.header {
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  box-shadow: var(--shadow-sm);
+}
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.header-logo {
+  width: 32px; height: 32px;
+  background: var(--accent);
+  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 16px;
+  letter-spacing: -0.5px;
+}
+.header-title {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.3px;
+}
+.header-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+}
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.connection-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  transition: background var(--transition);
+}
+.connection-dot.online { background: var(--success); }
+.connection-dot.degraded { background: var(--warning); }
+.connection-dot.offline { background: var(--danger); }
+.connection-label {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+.last-refresh {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+.refresh-btn {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.refresh-btn:hover {
+  background: var(--border-light);
+  color: var(--text-primary);
+}
+
+/* === Layout === */
+.main-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  padding: 20px 24px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+.full-width { grid-column: 1 / -1; }
+
+@media (max-width: 860px) {
+  .main-grid { grid-template-columns: 1fr; padding: 16px; }
+  .header { padding: 12px 16px; }
+}
+
+/* === Card === */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.card-header {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.card-title {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.2px;
+}
+.card-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: var(--bg-alt);
+  color: var(--text-muted);
+  border: 1px solid var(--border-light);
+}
+.card-body { padding: 16px 18px; }
+
+/* === Metric Value === */
+.metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.metric-row:last-child { border-bottom: none; }
+.metric-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  letter-spacing: 0.1px;
+}
+.metric-value {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: color var(--transition);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.metric-value:hover { color: var(--accent); }
+.metric-value.copied::after {
+  content: 'copied';
+  font-size: 9px;
+  color: var(--success);
+  font-family: var(--font-mono);
+}
+.metric-unit {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.metric-big {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.5px;
+  line-height: 1;
+}
+.metric-big-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-top: 4px;
+}
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 16px;
+}
+
+/* === Status Indicators === */
+.status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.status-row:last-child { border-bottom: none; }
+.status-name {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.status-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.status-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.status-dot.ok { background: var(--success); }
+.status-dot.degraded,
+.status-dot.unhealthy { background: var(--danger); }
+.status-dot.starting,
+.status-dot.unknown { background: var(--warning); }
+.status-text { color: var(--text-muted); }
+
+/* === Error List === */
+.error-empty {
+  text-align: center;
+  padding: 24px 0;
+  color: var(--text-muted);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-style: italic;
+}
+.error-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.error-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-light);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  align-items: flex-start;
+}
+.error-item:last-child { border-bottom: none; }
+.error-msg {
+  color: var(--danger);
+  word-break: break-word;
+}
+.error-time {
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-size: 10px;
+}
+.error-status {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-weight: 500;
+}
+
+/* === Sparkline / Mini Chart === */
+.chart-container {
+  position: relative;
+  width: 100%;
+  height: 200px;
+  background: var(--bg-alt);
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--border-light);
+}
+.chart-container svg {
+  width: 100%;
+  height: 100%;
+}
+.chart-no-data {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-serif);
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+.chart-legend {
+  display: flex;
+  gap: 16px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.chart-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chart-legend-swatch {
+  width: 10px; height: 2px;
+  border-radius: 1px;
+  background: var(--chart-line);
+}
+
+/* === Rate Limit Bar === */
+.rate-limit-bar {
+  height: 6px;
+  background: var(--border-light);
+  border-radius: 3px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+.rate-limit-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 300ms ease, background 300ms ease;
+}
+.rate-limit-fill.safe { background: var(--success); }
+.rate-limit-fill.warning { background: var(--warning); }
+.rate-limit-fill.danger { background: var(--danger); }
+
+/* === Unreachable State === */
+.unreachable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 24px;
+  text-align: center;
+}
+.unreachable-icon {
+  font-size: 40px;
+  margin-bottom: 12px;
+  opacity: 0.6;
+}
+.unreachable-title {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+}
+.unreachable-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+  max-width: 400px;
+}
+.unreachable-retry {
+  margin-top: 16px;
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  padding: 8px 20px;
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition: opacity var(--transition);
+}
+.unreachable-retry:hover { opacity: 0.85; }
+
+/* === No Data === */
+.no-data {
+  text-align: center;
+  padding: 32px 0;
+}
+.no-data-icon { font-size: 28px; margin-bottom: 8px; opacity: 0.4; }
+.no-data-text {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* === Tooltip === */
+.tooltip {
+  position: fixed;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 100ms ease;
+  z-index: 1000;
+  box-shadow: var(--shadow-card);
+}
+
+/* === Scrollbar === */
+::-webkit-scrollbar { width: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="header">
+  <div class="header-brand">
+    <div class="header-logo">G</div>
+    <div>
+      <div class="header-title">GhostForge AI</div>
+      <div class="header-subtitle">System Monitoring</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <span class="connection-dot offline" id="conn-dot"></span>
+    <span class="connection-label" id="conn-label">Disconnected</span>
+    <span class="last-refresh" id="last-refresh">—</span>
+    <button class="refresh-btn" onclick="fetchAll()" title="Manual refresh">Refresh</button>
+  </div>
+</header>
+
+<!-- Main Grid -->
+<div class="main-grid" id="main-grid">
+  <!-- Unreachable overlay (hidden by default) -->
+  <div class="full-width" id="unreachable" style="display:none;">
+    <div class="card">
+      <div class="unreachable">
+        <div class="unreachable-icon">⚠</div>
+        <div class="unreachable-title">Service Unreachable</div>
+        <div class="unreachable-desc">
+          Unable to connect to the GhostForge backend at <code>http://localhost:8000</code>.
+          Verify the server is running and the port is accessible.
+        </div>
+        <button class="unreachable-retry" onclick="fetchAll()">Retry Connection</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Status -->
+  <div class="card" id="panel-status">
+    <div class="card-header">
+      <span class="card-title">System Status</span>
+      <span class="card-badge" id="badge-status">—</span>
+    </div>
+    <div class="card-body" id="body-status">
+      <div class="no-data">
+        <div class="no-data-icon">◌</div>
+        <div class="no-data-text">No Data Yet</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Request Metrics -->
+  <div class="card" id="panel-metrics">
+    <div class="card-header">
+      <span class="card-title">Request Metrics</span>
+      <span class="card-badge">HTTP</span>
+    </div>
+    <div class="card-body" id="body-metrics">
+      <div class="no-data">
+        <div class="no-data-icon">◌</div>
+        <div class="no-data-text">No Data Yet</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rate Limit Status -->
+  <div class="card" id="panel-ratelimit">
+    <div class="card-header">
+      <span class="card-title">Rate Limit Status</span>
+      <span class="card-badge">API</span>
+    </div>
+    <div class="card-body" id="body-ratelimit">
+      <div class="no-data">
+        <div class="no-data-icon">◌</div>
+        <div class="no-data-text">No Data Yet</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent Errors -->
+  <div class="card" id="panel-errors">
+    <div class="card-header">
+      <span class="card-title">Recent Errors</span>
+      <span class="card-badge" id="badge-errors">0</span>
+    </div>
+    <div class="card-body" id="body-errors">
+      <div class="error-empty">No errors recorded</div>
+    </div>
+  </div>
+
+  <!-- Historical Chart -->
+  <div class="card full-width" id="panel-chart">
+    <div class="card-header">
+      <span class="card-title">Request Rate History</span>
+      <span class="card-badge">60 min window</span>
+    </div>
+    <div class="card-body">
+      <div class="chart-container" id="chart-container">
+        <svg id="chart-svg" viewBox="0 0 600 200" preserveAspectRatio="none"></svg>
+        <div class="chart-no-data" id="chart-no-data">No Data Yet</div>
+      </div>
+      <div class="chart-legend">
+        <div class="chart-legend-item">
+          <span class="chart-legend-swatch"></span> requests / minute
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tool Executions -->
+  <div class="card" id="panel-tools">
+    <div class="card-header">
+      <span class="card-title">Tool Executions</span>
+      <span class="card-badge">Runtime</span>
+    </div>
+    <div class="card-body" id="body-tools">
+      <div class="no-data">
+        <div class="no-data-icon">◌</div>
+        <div class="no-data-text">No Data Yet</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent Tasks -->
+  <div class="card" id="panel-agents">
+    <div class="card-header">
+      <span class="card-title">Agent Tasks</span>
+      <span class="card-badge">Runtime</span>
+    </div>
+    <div class="card-body" id="body-agents">
+      <div class="no-data">
+        <div class="no-data-icon">◌</div>
+        <div class="no-data-text">No Data Yet</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tooltip -->
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+/* ============================================================
+   GhostForge AI — Monitoring Dashboard
+   Fathom Information Design
+   ============================================================ */
+
+// --- Configuration ---
+const API_BASE = 'http://localhost:8000';
+const HEALTH_URL = `${API_BASE}/health`;
+const METRICS_URL = `${API_BASE}/metrics`;
+const REFRESH_INTERVAL = 5000;
+const HISTORY_MAX = 60;
+const LS_HISTORY_KEY = 'ghostforge_history';
+const LS_ERRORS_KEY = 'ghostforge_errors';
+
+// --- State ---
+let connectionState = 'offline'; // 'online' | 'degraded' | 'offline'
+let lastHealthData = null;
+let lastMetricsData = null;
+let rateLimitData = null;
+
+// --- DOM Refs ---
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => document.querySelectorAll(sel);
+
+// =====================================================================
+//  DATA FETCHING
+// =====================================================================
+
+function parsePrometheusMetrics(text) {
+  const result = {
+    requests: { total: 0, byStatus: {} },
+    errors: 0,
+    latency: { avg: 0, p95: 0 },
+    toolExecs: {},
+    agentTasks: {},
+    uptime: 0,
+  };
+
+  const lines = text.split('\n');
+  for (const line of lines) {
+    if (line.startsWith('#') || !line.trim()) continue;
+
+    // HTTP requests by status
+    const reqMatch = line.match(/^ghostforge_http_requests_total\{status="(\d+)"\}\s+([\d.]+)/);
+    if (reqMatch) {
+      const status = reqMatch[1];
+      const count = parseFloat(reqMatch[2]);
+      result.requests.byStatus[status] = count;
+      result.requests.total += count;
+    }
+
+    // HTTP errors
+    const errMatch = line.match(/^ghostforge_http_errors_total\s+([\d.]+)/);
+    if (errMatch) result.errors = parseFloat(errMatch[1]);
+
+    // Latency
+    const latAvgMatch = line.match(/^ghostforge_http_latency_ms\{quantile="avg"\}\s+([\d.]+)/);
+    if (latAvgMatch) result.latency.avg = parseFloat(latAvgMatch[1]);
+    const latP95Match = line.match(/^ghostforge_http_latency_ms\{quantile="p95"\}\s+([\d.]+)/);
+    if (latP95Match) result.latency.p95 = parseFloat(latP95Match[1]);
+
+    // Tool executions
+    const toolMatch = line.match(/^ghostforge_tool_executions_total\{tool="([^"]+)",status="([^"]+)"\}\s+([\d.]+)/);
+    if (toolMatch) {
+      const tool = toolMatch[1];
+      const status = toolMatch[2];
+      const count = parseFloat(toolMatch[3]);
+      if (!result.toolExecs[tool]) result.toolExecs[tool] = {};
+      result.toolExecs[tool][status] = count;
+    }
+
+    // Agent tasks
+    const agentMatch = line.match(/^ghostforge_agent_tasks_total\{agent="([^"]+)",status="([^"]+)"\}\s+([\d.]+)/);
+    if (agentMatch) {
+      const agent = agentMatch[1];
+      const status = agentMatch[2];
+      const count = parseFloat(agentMatch[3]);
+      if (!result.agentTasks[agent]) result.agentTasks[agent] = {};
+      result.agentTasks[agent][status] = count;
+    }
+
+    // Uptime
+    const uptimeMatch = line.match(/^ghostforge_uptime_seconds\s+([\d.]+)/);
+    if (uptimeMatch) result.uptime = parseFloat(uptimeMatch[1]);
+  }
+
+  return result;
+}
+
+function extractRateLimit(headers) {
+  const remaining = headers.get('X-RateLimit-Remaining') || headers.get('x-ratelimit-remaining');
+  const limit = headers.get('X-RateLimit-Limit') || headers.get('x-ratelimit-limit');
+  const reset = headers.get('X-RateLimit-Reset') || headers.get('x-ratelimit-reset');
+  const retryAfter = headers.get('Retry-After') || headers.get('retry-after');
+
+  // Try slowapi-style headers
+  const rateLimitPolicy = headers.get('RateLimit-Policy') || headers.get('ratelimit-policy');
+
+  return {
+    remaining: remaining ? parseInt(remaining) : null,
+    limit: limit ? parseInt(limit) : null,
+    reset: reset ? parseInt(reset) : null,
+    retryAfter: retryAfter ? parseInt(retryAfter) : null,
+    policy: rateLimitPolicy || null,
+  };
+}
+
+async function fetchHealth() {
+  const resp = await fetch(HEALTH_URL, { signal: AbortSignal.timeout(5000) });
+  rateLimitData = extractRateLimit(resp.headers);
+  return resp.json();
+}
+
+async function fetchMetrics() {
+  const resp = await fetch(METRICS_URL, { signal: AbortSignal.timeout(5000) });
+  // Merge rate limit data (whichever endpoint has it)
+  const rl = extractRateLimit(resp.headers);
+  if (!rateLimitData || rl.remaining !== null) rateLimitData = rl;
+  const text = await resp.text();
+  return parsePrometheusMetrics(text);
+}
+
+async function fetchAll() {
+  try {
+    const [health, metrics] = await Promise.all([fetchHealth(), fetchMetrics()]);
+    lastHealthData = health;
+    lastMetricsData = metrics;
+
+    if (health.status === 'healthy') {
+      connectionState = 'online';
+    } else if (health.status === 'degraded') {
+      connectionState = 'degraded';
+    } else {
+      connectionState = 'online'; // starting = still reachable
+    }
+
+    // Store historical data point
+    storeHistory(metrics);
+    document.getElementById('unreachable').style.display = 'none';
+  } catch (err) {
+    console.warn('Fetch failed:', err.message);
+    connectionState = 'offline';
+    recordError('Connection failed', err.message);
+
+    // Still try to use cached data from localStorage
+    if (!lastHealthData && !lastMetricsData) {
+      document.getElementById('unreachable').style.display = '';
+    }
+  }
+
+  updateConnectionIndicator();
+  updateLastRefresh();
+  renderAll();
+}
+
+// =====================================================================
+//  LOCAL STORAGE PERSISTENCE
+// =====================================================================
+
+function storeHistory(metrics) {
+  let history = [];
+  try {
+    const raw = localStorage.getItem(LS_HISTORY_KEY);
+    if (raw) history = JSON.parse(raw);
+  } catch (e) { /* ignore */ }
+
+  const now = Date.now();
+  history.push({
+    ts: now,
+    requests: metrics.requests.total,
+    errors: metrics.errors,
+    latencyAvg: metrics.latency.avg,
+    latencyP95: metrics.latency.p95,
+  });
+
+  // Keep last 60 entries
+  if (history.length > HISTORY_MAX) {
+    history = history.slice(-HISTORY_MAX);
+  }
+
+  try {
+    localStorage.setItem(LS_HISTORY_KEY, JSON.stringify(history));
+  } catch (e) { /* quota exceeded, oldest data wins */ }
+}
+
+function getHistory() {
+  try {
+    const raw = localStorage.getItem(LS_HISTORY_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* ignore */ }
+  return [];
+}
+
+function recordError(type, message) {
+  let errors = [];
+  try {
+    const raw = localStorage.getItem(LS_ERRORS_KEY);
+    if (raw) errors = JSON.parse(raw);
+  } catch (e) { /* ignore */ }
+
+  errors.unshift({
+    ts: Date.now(),
+    type,
+    message,
+  });
+
+  if (errors.length > 20) errors = errors.slice(0, 20);
+
+  try {
+    localStorage.setItem(LS_ERRORS_KEY, JSON.stringify(errors));
+  } catch (e) { /* ignore */ }
+}
+
+function getErrors() {
+  try {
+    const raw = localStorage.getItem(LS_ERRORS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* ignore */ }
+  return [];
+}
+
+// =====================================================================
+//  CONNECTION INDICATOR
+// =====================================================================
+
+function updateConnectionIndicator() {
+  const dot = document.getElementById('conn-dot');
+  const label = document.getElementById('conn-label');
+
+  dot.className = 'connection-dot ' + connectionState;
+  const labels = { online: 'Connected', degraded: 'Degraded', offline: 'Offline' };
+  label.textContent = labels[connectionState] || 'Unknown';
+}
+
+function updateLastRefresh() {
+  const now = new Date();
+  document.getElementById('last-refresh').textContent =
+    now.toLocaleTimeString('en-US', { hour12: false });
+}
+
+// =====================================================================
+//  RENDER: SYSTEM STATUS
+// =====================================================================
+
+function renderStatus() {
+  const d = lastHealthData;
+  if (!d) return;
+
+  // Badge
+  const badge = document.getElementById('badge-status');
+  badge.textContent = d.status.toUpperCase();
+  badge.style.background = d.status === 'healthy' ? 'var(--success-bg)' :
+    d.status === 'degraded' ? 'var(--warning-bg)' : 'var(--info-bg)';
+  badge.style.color = d.status === 'healthy' ? 'var(--success)' :
+    d.status === 'degraded' ? 'var(--warning)' : 'var(--info)';
+  badge.style.borderColor = 'transparent';
+
+  // Hero metrics row
+  const components = d.components || {};
+  const okCount = d.healthy_components != null ? d.healthy_components :
+    Object.values(components).filter(c => c.ok).length;
+  const totalCount = d.total_components != null ? d.total_components : Object.keys(components).length;
+
+  let html = `
+    <div class="hero-metrics">
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${d.status}">${d.status}</div>
+        <div class="metric-big-label">Status</div>
+      </div>
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${okCount}/${totalCount}">${okCount}/${totalCount}</div>
+        <div class="metric-big-label">Components OK</div>
+      </div>
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${d.version}">v${d.version}</div>
+        <div class="metric-big-label">Version</div>
+      </div>
+    </div>
+    <div style="margin-top:14px; font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">
+      Last response: ${formatTime(d.timestamp)}
+    </div>
+  `;
+
+  // Component breakdown
+  if (Object.keys(components).length > 0) {
+    html += '<div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border-light);">';
+    for (const [name, info] of Object.entries(components)) {
+      const dotClass = info.ok ? 'ok' : 'degraded';
+      const label = info.ok ? 'OK' : 'FAIL';
+      html += `
+        <div class="status-row">
+          <span class="status-name">${escapeHtml(name)}</span>
+          <div class="status-indicator">
+            <span class="status-dot ${dotClass}"></span>
+            <span class="status-text">${label}</span>
+            ${info.detail ? `<span class="status-text" style="margin-left:4px;" title="${escapeHtml(info.detail)}">— ${escapeHtml(truncate(info.detail, 40))}</span>` : ''}
+          </div>
+        </div>`;
+    }
+    html += '</div>';
+  }
+
+  document.getElementById('body-status').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER: REQUEST METRICS
+// =====================================================================
+
+function renderMetrics() {
+  const m = lastMetricsData;
+  if (!m) return;
+
+  const errorRate = m.requests.total > 0
+    ? ((m.errors / m.requests.total) * 100).toFixed(1)
+    : '0.0';
+
+  let html = `
+    <div class="hero-metrics">
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${m.requests.total}">${formatNum(m.requests.total)}</div>
+        <div class="metric-big-label">Total Requests</div>
+      </div>
+      <div>
+        <div class="metric-big" style="color:${parseFloat(errorRate) > 5 ? 'var(--danger)' : parseFloat(errorRate) > 1 ? 'var(--warning)' : 'var(--success)'}"
+             onclick="copyText(this)" data-value="${errorRate}%">${errorRate}%</div>
+        <div class="metric-big-label">Error Rate</div>
+      </div>
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${m.uptime}">${formatUptime(m.uptime)}</div>
+        <div class="metric-big-label">Uptime</div>
+      </div>
+    </div>`;
+
+  // Status code breakdown
+  html += '<div style="margin-top:14px; padding-top:10px; border-top:1px solid var(--border-light);">';
+  html += '<div class="metric-row" style="font-weight:500; border:none;"><span class="metric-label" style="font-weight:600;">Status Codes</span><span class="metric-value" style="cursor:default;font-size:11px;">Count</span></div>';
+  const statuses = m.requests.byStatus || {};
+  if (Object.keys(statuses).length === 0) {
+    html += '<div class="metric-row"><span class="metric-label">200</span><span class="metric-value">' + m.requests.total + '</span></div>';
+  }
+  for (const [code, count] of Object.entries(statuses).sort()) {
+    const color = code.startsWith('5') ? 'var(--danger)' : code.startsWith('4') ? 'var(--warning)' : 'var(--text-primary)';
+    html += `<div class="metric-row"><span class="metric-label">${code}</span><span class="metric-value" style="color:${color}" onclick="copyText(this)" data-value="${count}">${count}</span></div>`;
+  }
+  html += '</div>';
+
+  // Latency
+  if (m.latency.avg > 0 || m.latency.p95 > 0) {
+    html += '<div style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border-light);">';
+    html += `<div class="metric-row"><span class="metric-label">Latency (avg)</span><span class="metric-value" onclick="copyText(this)" data-value="${m.latency.avg}">${m.latency.avg.toFixed(1)}<span class="metric-unit">ms</span></span></div>`;
+    html += `<div class="metric-row"><span class="metric-label">Latency (p95)</span><span class="metric-value" onclick="copyText(this)" data-value="${m.latency.p95}">${m.latency.p95.toFixed(1)}<span class="metric-unit">ms</span></span></div>`;
+    html += '</div>';
+  }
+
+  document.getElementById('body-metrics').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER: RATE LIMIT STATUS
+// =====================================================================
+
+function renderRateLimit() {
+  const rl = rateLimitData;
+
+  let html = '';
+
+  if (!rl || (rl.remaining === null && rl.limit === null && !rl.policy)) {
+    html = `
+      <div class="hero-metrics">
+        <div>
+          <div class="metric-big" style="font-size:18px; color:var(--text-muted);">—</div>
+          <div class="metric-big-label">Rate Limit</div>
+        </div>
+      </div>
+      <div style="margin-top:8px; font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">
+        No rate-limit headers received from API
+      </div>`;
+    document.getElementById('body-ratelimit').innerHTML = html;
+    return;
+  }
+
+  const remaining = rl.remaining !== null ? rl.remaining : '?';
+  const limit = rl.limit !== null ? rl.limit : '?';
+  const used = (rl.limit !== null && rl.remaining !== null) ? rl.limit - rl.remaining : null;
+  const pct = (used !== null && rl.limit > 0) ? (used / rl.limit) * 100 : 0;
+  const barClass = pct > 80 ? 'danger' : pct > 50 ? 'warning' : 'safe';
+
+  html = `
+    <div class="hero-metrics">
+      <div>
+        <div class="metric-big" onclick="copyText(this)" data-value="${remaining}/${limit}">${remaining}<span style="font-size:16px;color:var(--text-muted);">/${limit}</span></div>
+        <div class="metric-big-label">Remaining / Limit</div>
+      </div>
+      <div>
+        <div class="metric-big" style="color:${barClass === 'danger' ? 'var(--danger)' : barClass === 'warning' ? 'var(--warning)' : 'var(--success)'}"
+             onclick="copyText(this)" data-value="${used !== null ? used : '?'}">${used !== null ? used : '?'}</div>
+        <div class="metric-big-label">Requests Used</div>
+      </div>
+    </div>
+    <div class="rate-limit-bar">
+      <div class="rate-limit-fill ${barClass}" style="width:${Math.min(pct, 100)}%"></div>
+    </div>`;
+
+  if (rl.reset) {
+    const resetDate = new Date(rl.reset * 1000);
+    html += `<div style="margin-top:8px; font-family:var(--font-mono); font-size:10px; color:var(--text-muted);">Resets at ${resetDate.toLocaleTimeString()}</div>`;
+  }
+  if (rl.retryAfter) {
+    html += `<div style="margin-top:4px; font-family:var(--font-mono); font-size:11px; color:var(--warning);">Rate limited — retry after ${rl.retryAfter}s</div>`;
+  }
+  if (rl.policy) {
+    html += `<div style="margin-top:4px; font-family:var(--font-mono); font-size:9px; color:var(--text-muted);">Policy: ${escapeHtml(rl.policy)}</div>`;
+  }
+
+  document.getElementById('body-ratelimit').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER: RECENT ERRORS
+// =====================================================================
+
+function renderErrors() {
+  const errors = getErrors();
+  const badge = document.getElementById('badge-errors');
+  badge.textContent = errors.length;
+
+  if (errors.length === 0) {
+    document.getElementById('body-errors').innerHTML = '<div class="error-empty">No errors recorded</div>';
+    return;
+  }
+
+  let html = '<div class="error-list">';
+  for (const err of errors) {
+    html += `
+      <div class="error-item">
+        <div>
+          <span class="error-status">${err.type}</span>
+          <span class="error-msg">${escapeHtml(err.message)}</span>
+        </div>
+        <span class="error-time">${formatTimeAgo(err.ts)}</span>
+      </div>`;
+  }
+  html += '</div>';
+  document.getElementById('body-errors').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER: HISTORICAL CHART (SVG)
+// =====================================================================
+
+function renderChart() {
+  const history = getHistory();
+  const container = document.getElementById('chart-container');
+  const noData = document.getElementById('chart-no-data');
+  const svg = document.getElementById('chart-svg');
+
+  if (history.length < 2) {
+    svg.innerHTML = '';
+    noData.style.display = '';
+    return;
+  }
+
+  noData.style.display = 'none';
+
+  const W = 600, H = 200;
+  const pad = { top: 16, right: 24, bottom: 20, left: 48 };
+  const plotW = W - pad.left - pad.right;
+  const plotH = H - pad.top - pad.bottom;
+
+  // Extract request counts; compute deltas per-minute
+  const points = [];
+  let maxVal = 5; // floor
+  let prevRequests = history[0].requests;
+  let prevTs = history[0].ts;
+
+  for (let i = 1; i < history.length; i++) {
+    const curr = history[i];
+    const dtSec = (curr.ts - prevTs) / 1000;
+    const dr = curr.requests - prevRequests;
+    const rate = dtSec > 0 ? (dr / dtSec) * 60 : 0; // req/min
+    points.push({ ts: curr.ts, rate: Math.max(0, rate) });
+    maxVal = Math.max(maxVal, rate);
+    prevRequests = curr.requests;
+    prevTs = curr.ts;
+  }
+
+  if (points.length === 0) {
+    svg.innerHTML = '';
+    noData.style.display = '';
+    return;
+  }
+
+  // Add headroom
+  maxVal = Math.ceil(maxVal * 1.2);
+  if (maxVal < 10) maxVal = 10;
+
+  const xScale = (i) => pad.left + (i / (points.length - 1)) * plotW;
+  const yScale = (v) => pad.top + plotH - (v / maxVal) * plotH;
+
+  // Grid lines
+  const gridLines = 4;
+  let gridHtml = '';
+  for (let i = 0; i <= gridLines; i++) {
+    const val = Math.round((maxVal / gridLines) * i);
+    const y = yScale(val);
+    gridHtml += `<line x1="${pad.left}" y1="${y}" x2="${pad.left + plotW}" y2="${y}" stroke="var(--chart-grid)" stroke-width="0.5"/>\n`;
+    gridHtml += `<text x="${pad.left - 6}" y="${y + 3}" text-anchor="end" font-family="var(--font-mono)" font-size="9" fill="var(--text-muted)">${val}</text>\n`;
+  }
+
+  // Line path
+  let pathD = '';
+  for (let i = 0; i < points.length; i++) {
+    const x = xScale(i);
+    const y = yScale(points[i].rate);
+    pathD += (i === 0 ? 'M' : 'L') + ` ${x} ${y} `;
+  }
+
+  // Area fill
+  const areaD = pathD + ` L ${xScale(points.length - 1)} ${yScale(0)} L ${xScale(0)} ${yScale(0)} Z`;
+
+  // Dots for the last few points
+  let dotsHtml = '';
+  const dotStart = Math.max(0, points.length - 6);
+  for (let i = dotStart; i < points.length; i++) {
+    const x = xScale(i);
+    const y = yScale(points[i].rate);
+    dotsHtml += `<circle cx="${x}" cy="${y}" r="2.5" fill="var(--chart-line)" stroke="var(--bg-card)" stroke-width="1"/>\n`;
+  }
+
+  // Time labels
+  let labelsHtml = '';
+  const labelInterval = Math.max(1, Math.floor(points.length / 5));
+  for (let i = 0; i < points.length; i += labelInterval) {
+    const x = xScale(i);
+    const d = new Date(points[i].ts);
+    const label = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+    labelsHtml += `<text x="${x}" y="${H - 4}" text-anchor="middle" font-family="var(--font-mono)" font-size="8" fill="var(--text-muted)">${label}</text>\n`;
+  }
+
+  svg.innerHTML = `
+    ${gridHtml}
+    <path d="${areaD}" fill="var(--chart-fill)"/>
+    <path d="${pathD}" fill="none" stroke="var(--chart-line)" stroke-width="1.5" stroke-linejoin="round"/>
+    ${dotsHtml}
+    ${labelsHtml}
+  `;
+}
+
+// =====================================================================
+//  RENDER: TOOL EXECUTIONS
+// =====================================================================
+
+function renderTools() {
+  const m = lastMetricsData;
+  if (!m) return;
+
+  const tools = m.toolExecs;
+  if (!tools || Object.keys(tools).length === 0) {
+    document.getElementById('body-tools').innerHTML = '<div class="no-data"><div class="no-data-icon">◌</div><div class="no-data-text">No tool executions recorded</div></div>';
+    return;
+  }
+
+  let html = '';
+  for (const [tool, statuses] of Object.entries(tools).sort()) {
+    const total = Object.values(statuses).reduce((a, b) => a + b, 0);
+    const success = statuses.success || 0;
+    const fail = statuses.fail || 0;
+    html += `
+      <div class="metric-row">
+        <span class="metric-label">${escapeHtml(tool)}</span>
+        <span class="metric-value" onclick="copyText(this)" data-value="${total}">
+          <span style="color:var(--success)">${success}</span>
+          <span style="color:var(--text-muted)">/</span>
+          <span style="color:${fail>0?'var(--danger)':'var(--text-muted)'}">${fail}</span>
+        </span>
+      </div>`;
+  }
+  document.getElementById('body-tools').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER: AGENT TASKS
+// =====================================================================
+
+function renderAgents() {
+  const m = lastMetricsData;
+  if (!m) return;
+
+  const agents = m.agentTasks;
+  if (!agents || Object.keys(agents).length === 0) {
+    document.getElementById('body-agents').innerHTML = '<div class="no-data"><div class="no-data-icon">◌</div><div class="no-data-text">No agent tasks recorded</div></div>';
+    return;
+  }
+
+  let html = '';
+  for (const [agent, statuses] of Object.entries(agents).sort()) {
+    const total = Object.values(statuses).reduce((a, b) => a + b, 0);
+    const success = statuses.success || 0;
+    const fail = statuses.fail || 0;
+    html += `
+      <div class="metric-row">
+        <span class="metric-label">${escapeHtml(agent)}</span>
+        <span class="metric-value" onclick="copyText(this)" data-value="${total}">
+          <span style="color:var(--success)">${success}</span>
+          <span style="color:var(--text-muted)">/</span>
+          <span style="color:${fail>0?'var(--danger)':'var(--text-muted)'}">${fail}</span>
+        </span>
+      </div>`;
+  }
+  document.getElementById('body-agents').innerHTML = html;
+}
+
+// =====================================================================
+//  RENDER ALL
+// =====================================================================
+
+function renderAll() {
+  renderStatus();
+  renderMetrics();
+  renderRateLimit();
+  renderErrors();
+  renderChart();
+  renderTools();
+  renderAgents();
+}
+
+// =====================================================================
+//  UTILITIES
+// =====================================================================
+
+function formatNum(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+  return String(n);
+}
+
+function formatUptime(seconds) {
+  const d = Math.floor(seconds / 86400);
+  const h = Math.floor((seconds % 86400) / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = Math.floor(seconds % 60);
+  const parts = [];
+  if (d > 0) parts.push(d + 'd');
+  if (h > 0) parts.push(h + 'h');
+  if (m > 0) parts.push(m + 'm');
+  parts.push(s + 's');
+  return parts.join(' ');
+}
+
+function formatTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString('en-US', { hour12: false });
+}
+
+function formatTimeAgo(ts) {
+  const diff = Date.now() - ts;
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return sec + 's ago';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + 'm ago';
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return hr + 'h ago';
+  return Math.floor(hr / 24) + 'd ago';
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function truncate(str, len) {
+  if (!str) return '';
+  return str.length > len ? str.slice(0, len) + '…' : str;
+}
+
+function copyText(el) {
+  const value = el.getAttribute('data-value') || el.textContent.trim();
+  navigator.clipboard.writeText(value).then(() => {
+    el.classList.add('copied');
+    setTimeout(() => el.classList.remove('copied'), 1200);
+  }).catch(() => {});
+}
+
+// =====================================================================
+//  INIT
+// =====================================================================
+
+document.addEventListener('DOMContentLoaded', () => {
+  fetchAll();
+  setInterval(fetchAll, REFRESH_INTERVAL);
+});
+</script>
+</body>
+</html>

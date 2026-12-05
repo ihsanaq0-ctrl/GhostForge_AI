@@ -2,7 +2,7 @@
 
 import logging
 from abc import ABC, abstractmethod
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import ClassVar, List
 from uuid import UUID
 
@@ -146,7 +146,7 @@ class BaseTool(ABC):
         Returns:
             Populated ToolExecutionResult
         """
-        now = datetime.utcnow().replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         if started_at is None:
             started_at = now
 
@@ -204,7 +204,7 @@ class BaseTool(ABC):
         """
         self._runtime.status = ToolStatus.BUSY
         self._runtime.active_execution_id = execution_id
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.debug(
             "Tool marked busy",
             extra={
@@ -218,7 +218,7 @@ class BaseTool(ABC):
         """Mark tool as ready."""
         self._runtime.status = ToolStatus.READY
         self._runtime.active_execution_id = None
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.debug(
             "Tool marked ready",
             extra={
@@ -236,7 +236,7 @@ class BaseTool(ABC):
         self._runtime.status = ToolStatus.ERROR
         self._runtime.error_message = error_message
         self._runtime.error_count += 1
-        self._runtime.last_heartbeat = datetime.utcnow().replace(tzinfo=None)
+        self._runtime.last_heartbeat = datetime.now(timezone.utc).replace(tzinfo=None)
         self._logger.error(
             "Tool marked error",
             extra={

@@ -103,7 +103,7 @@ class TestIOCEndpoints:
             {"ioc_value": "10.0.0.1", "ioc_type": "ipv4", "confidence": 50},
             {"ioc_value": "evil.com", "ioc_type": "domain", "confidence": 80},
             {"ioc_value": "d41d8cd98f00b204e9800998ecf8427e", "ioc_type": "md5", "confidence": 60},
-        ])
+        ], organization_id=1)
 
         response = await client.get(
             "/api/v1/iocs?page=1&limit=50",
@@ -124,8 +124,7 @@ class TestIOCEndpoints:
         await service.ingest_iocs([
             {"ioc_value": "10.0.0.2", "ioc_type": "ipv4", "confidence": 50},
             {"ioc_value": "phishing.net", "ioc_type": "domain", "confidence": 70},
-        ])
-
+        ], organization_id=1)
         response = await client.get(
             "/api/v1/iocs?type=domain",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -143,10 +142,9 @@ class TestIOCEndpoints:
         service = IOCService(db)
         result = await service.ingest_iocs([
             {"ioc_value": "8.8.8.8", "ioc_type": "ipv4", "confidence": 90},
-        ])
-
+        ], organization_id=1)
         # Get the created IOC
-        iocs, _ = await service.list_iocs(search="8.8.8.8")
+        iocs, _ = await service.list_iocs(organization_id=1, search="8.8.8.8")
         assert len(iocs) > 0
         ioc_id = iocs[0].id
 
@@ -178,8 +176,8 @@ class TestIOCEndpoints:
         service = IOCService(db)
         await service.ingest_iocs([
             {"ioc_value": "45.33.32.156", "ioc_type": "ipv4", "confidence": 75},
-        ])
-        iocs, _ = await service.list_iocs(search="45.33.32.156")
+        ], organization_id=1)
+        iocs, _ = await service.list_iocs(organization_id=1, search="45.33.32.156")
         ioc_id = iocs[0].id
 
         response = await client.post(
@@ -201,8 +199,8 @@ class TestIOCEndpoints:
         await service.ingest_iocs([
             {"ioc_value": "91.121.87.34", "ioc_type": "ipv4", "confidence": 85, "threat_actor": "APT29"},
             {"ioc_value": "apt29-c2.evil.com", "ioc_type": "domain", "confidence": 80, "threat_actor": "APT29"},
-        ])
-        iocs, _ = await service.list_iocs(search="91.121.87.34")
+        ], organization_id=1)
+        iocs, _ = await service.list_iocs(organization_id=1, search="91.121.87.34")
         ioc_id = iocs[0].id
 
         response = await client.post(
@@ -223,8 +221,7 @@ class TestIOCEndpoints:
         service = IOCService(db)
         await service.ingest_iocs([
             {"ioc_value": "test-lookup-value.com", "ioc_type": "domain", "confidence": 65},
-        ])
-
+        ], organization_id=1)
         response = await client.get(
             "/api/v1/iocs/lookup?value=test-lookup-value.com",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -275,10 +272,9 @@ class TestIOCEndpoints:
         service = IOCService(db)
         await service.ingest_iocs([
             {"ioc_value": "10.0.0.99", "ioc_type": "ipv4", "confidence": 50},
-        ])
-
+        ], organization_id=1)
         response = await client.get(
-            "/api/v1/iocs/stats/overview",
+            "/api/v1/iocs/summary",
             headers={"Authorization": f"Bearer {access_token}"},
         )
 
@@ -310,6 +306,6 @@ class TestIOCService:
     async def test_ingest_validation(self, db: AsyncSession):
         """Test IOCService validation."""
         service = IOCService(db)
-        result = await service.ingest_iocs([])
+        result = await service.ingest_iocs([], organization_id=1)
         assert result["total"] == 0
         assert result["ingested"] == 0

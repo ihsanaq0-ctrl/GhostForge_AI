@@ -1,7 +1,7 @@
 """RAG ranking engine combining multiple ranking signals."""
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from app.memory.base.models import MemoryRecord
@@ -58,7 +58,7 @@ class RAGRankingEngine:
         Returns:
             Sorted list of MemoryRecords by final score (highest first).
         """
-        now = datetime.utcnow().replace(tzinfo=None)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         scored_records = []
 
         for candidate in candidates:

@@ -127,11 +127,11 @@ This script creates all configuration files in `infra/config/` with proper struc
    mkdir -p infra/config
    ```
 
-2. Copy files from temporary locations to `infra/config/`:
+2. Copy example templates from `infra/compose/` and `infra/monitoring/` to `infra/config/` without the `.example` suffix:
    ```bash
-   cp infra/compose/.env.lab infra/config/
-   cp infra/compose/.env.staging infra/config/
-   cp infra/monitoring/.env.production infra/config/
+   cp infra/compose/.env.lab.example infra/config/.env.lab
+   cp infra/compose/.env.staging.example infra/config/.env.staging
+   cp infra/monitoring/.env.production.example infra/config/.env.production
    cp infra/kubernetes/logging-config.yaml infra/config/
    cp infra/docker/logging-config.json infra/config/
    cp infra/nginx/health-check-config.yaml infra/config/

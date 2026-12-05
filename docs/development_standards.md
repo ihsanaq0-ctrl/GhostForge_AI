@@ -22,8 +22,8 @@ Core standards:
 | --- | --- |
 | Backend | Python 3.12, FastAPI |
 | Frontend | Next.js, TypeScript |
-| Agent orchestration | LangGraph |
-| Agent roles | CrewAI |
+| Agent orchestration | Custom (BaseAgent + AgentRegistry) — LangGraph under evaluation for future stateful workflows |
+| Agent roles | Custom (BaseAgent + AgentRegistry) — CrewAI under evaluation for future role-based agents |
 | Database | PostgreSQL |
 | Cache and queue | Redis |
 | Vector database | Qdrant |

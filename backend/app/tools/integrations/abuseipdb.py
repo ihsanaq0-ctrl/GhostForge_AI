@@ -1,6 +1,6 @@
 """AbuseIPDB threat intelligence integration tool.
 
-Free tier: 1,000 checks per day — no credit card required.
+Free tier: 1,000 checks per day â€” no credit card required.
 API: https://docs.abuseipdb.com
 
 Actions:
@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from app.tools.base.models import ToolMetadata
 from app.tools.base.types import ToolType, CredentialType
+from tenacity import retry, stop_after_attempt, wait_exponential
+
 from app.tools.integrations.base import BaseIntegrationTool, IntegrationAlert, IntegrationResult
 
 
@@ -35,7 +37,7 @@ class AbuseIPDBTool(BaseIntegrationTool):
         """
         metadata = ToolMetadata(
             name="abuseipdb",
-            description="AbuseIPDB — free IP reputation checks (1,000/day)",
+            description="AbuseIPDB â€” free IP reputation checks (1,000/day)",
             version=self.TOOL_VERSION,
             tool_type=self.TOOL_TYPE,
             requires_credentials=True,
@@ -47,13 +49,14 @@ class AbuseIPDBTool(BaseIntegrationTool):
         super().__init__(metadata)
         self._api_key = api_key
         self._config_ok = bool(api_key)
-        self._config_message = "AbuseIPDB not configured — set ABUSEIPDB_API_KEY"
+        self._config_message = "AbuseIPDB not configured â€” set ABUSEIPDB_API_KEY"
 
     async def initialize(self) -> None:
         """Validate configuration on startup."""
         if self._config_ok:
             self._logger.info("AbuseIPDB configured")
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _fetch_impl(self, action: str, parameters: Dict[str, Any]) -> IntegrationResult:
         """Execute AbuseIPDB API calls.
 
@@ -128,6 +131,7 @@ class AbuseIPDBTool(BaseIntegrationTool):
             errors=[f"Unknown action: {action}"],
         )
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _health_check_impl(self) -> Dict[str, Any]:
         """Validate API key by checking a known-safe IP.
 

@@ -1,7 +1,8 @@
 """Learning-enabled base agent with RL capabilities."""
 
 import logging
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Any, Optional
 from uuid import UUID, uuid4
 
 import torch
@@ -91,6 +92,48 @@ class LearningBaseAgent(BaseAgent):
         """
         return []  # Subclass responsibility
 
+    def _make_result(
+        self,
+        context: AgentExecutionContext,
+        status: ExecutionStatus,
+        *,
+        decision_id: Optional[str] = None,
+        output: Optional[dict] = None,
+        error: Optional[str] = None,
+        started_at: Optional[datetime] = None,
+    ) -> AgentExecutionResult:
+        """Build a valid AgentExecutionResult carrying timing and decision linkage."""
+        start = started_at or datetime.now(timezone.utc).replace(tzinfo=None)
+        if start.tzinfo is not None:
+            start = start.replace(tzinfo=None)
+        end = datetime.now(timezone.utc).replace(tzinfo=None)
+        duration_ms = max(0, int((end - start).total_seconds() * 1000))
+        return AgentExecutionResult(
+            task_id=str(context.task_id),
+            agent_id=self.metadata.agent_id,
+            status=status,
+            output=output,
+            error=error,
+            started_at=start,
+            completed_at=end,
+            duration_ms=duration_ms,
+            decision_id=decision_id,
+        )
+
+    @staticmethod
+    def _ctx_value(context: AgentExecutionContext, field: str, default: Any) -> Any:
+        """Read RBAC/RL attribute from context attr, metadata, or payload."""
+        val = getattr(context, field, None)
+        if val is not None:
+            return val
+        meta = context.metadata if isinstance(context.metadata, dict) else {}
+        if field in meta and meta[field] is not None:
+            return meta[field]
+        payload = context.payload if isinstance(context.payload, dict) else {}
+        if field in payload and payload[field] is not None:
+            return payload[field]
+        return default
+
     async def execute(
         self, context: AgentExecutionContext
     ) -> AgentExecutionResult:
@@ -102,14 +145,8 @@ class LearningBaseAgent(BaseAgent):
         3. Apply safety filter
         4. Execute action
         5. Store experience for learning
-
-        Args:
-            context: Execution context from orchestrator
-
-        Returns:
-            Execution result with decision_id for tracing
         """
-
+        started_at = datetime.now(timezone.utc).replace(tzinfo=None)
         decision_id = str(uuid4())
 
         try:
@@ -119,40 +156,45 @@ class LearningBaseAgent(BaseAgent):
 
             logger.info(
                 f"Agent {self.metadata.name} executing task",
-                decision_id=decision_id,
-                severity=agent_state.severity_level,
+                extra={"decision_id": decision_id, "severity": agent_state.severity_level},
             )
 
             # 2. Get action from policy network
             action = await self._select_action(state_vector, context)
 
             if action is None:
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.FAILED,
                     decision_id=decision_id,
-                    status=ExecutionStatus.FAILED,
-                    reason="No valid action selected by policy",
+                    error="No valid action selected by policy",
+                    started_at=started_at,
                 )
 
             # 3. Apply safety filter
             safe_action = self.safety_filter.enforce(
                 action,
                 self.metadata.agent_id,
-                context.analyst_role,
-                context.approved_targets,
-                context.allowed_tools,
-                context.can_approve_high_risk,
+                self._ctx_value(context, "analyst_role", "analyst"),
+                list(self._ctx_value(context, "approved_targets", [])),
+                list(self._ctx_value(context, "allowed_tools", [])),
+                bool(self._ctx_value(context, "can_approve_high_risk", False)),
             )
 
             if safe_action is None:
                 logger.warning(
                     "Action blocked by safety filter",
-                    decision_id=decision_id,
-                    original_action=action.action_type,
+                    extra={
+                        "decision_id": decision_id,
+                        "original_action": str(action.action_type),
+                    },
                 )
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.FAILED,
                     decision_id=decision_id,
-                    status=ExecutionStatus.FAILED,
-                    reason="Action violates safety constraints",
+                    error="Action violates safety constraints",
+                    started_at=started_at,
                 )
 
             # 4. Execute action (delegate to subclass)
@@ -168,18 +210,19 @@ class LearningBaseAgent(BaseAgent):
 
             logger.info(
                 f"Agent {self.metadata.name} completed task",
-                decision_id=decision_id,
-                status=result.status,
+                extra={"decision_id": decision_id, "status": str(result.status)},
             )
 
             return result
 
         except Exception as e:
             logger.error(f"Agent execution failed: {str(e)}", exc_info=True)
-            return AgentExecutionResult(
+            return self._make_result(
+                context,
+                ExecutionStatus.FAILED,
                 decision_id=decision_id,
-                status=ExecutionStatus.FAILED,
-                reason=f"Execution error: {str(e)}",
+                error=f"Execution error: {str(e)}",
+                started_at=started_at,
             )
 
     async def _select_action(
@@ -275,7 +318,7 @@ class LearningBaseAgent(BaseAgent):
                     action_risk_level=action.risk_level.value,
                     reward=0.0,
                     execution_status=result.status.value if hasattr(result.status, 'value') else str(result.status),
-                    error_message=result.reason if hasattr(result, 'reason') and result.status != ExecutionStatus.COMPLETED else None,
+                    error_message=result.error if result.status != ExecutionStatus.SUCCESS else None,
                     policy_version=self.get_policy_version(),
                 )
                 session.add(experience)
@@ -283,7 +326,7 @@ class LearningBaseAgent(BaseAgent):
 
             logger.info(
                 f"Experience stored for agent {self.metadata.name}",
-                action=action.action_type,
+                extra={"action": str(action.action_type)},
             )
 
         except Exception as e:
@@ -323,8 +366,10 @@ class LearningBaseAgent(BaseAgent):
 
             logger.info(
                 f"Analyst feedback recorded for decision {decision_id}",
-                helpful=feedback.was_helpful,
-                incorrect=feedback.was_incorrect,
+                extra={
+                    "helpful": feedback.was_helpful,
+                    "incorrect": feedback.was_incorrect,
+                },
             )
 
         except Exception as e:
@@ -346,9 +391,10 @@ class LearningBaseAgent(BaseAgent):
         """
 
         base_health = await super().health_check()
+        base_dict = base_health.model_dump() if hasattr(base_health, "model_dump") else dict(base_health)
 
         return {
-            **base_health,
+            **base_dict,
             "policy_version": self.get_policy_version(),
             "safety_violations_detected": self.get_safety_statistics()[
                 "violations_detected"

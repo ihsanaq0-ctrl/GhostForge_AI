@@ -21,35 +21,41 @@ class IOCRepository(BaseRepository):
         """Initialize IOCRepository."""
         super().__init__(session, IOC)
 
-    async def get_by_hash(self, ioc_hash: str) -> Optional[IOC]:
+    async def get_by_hash(self, ioc_hash: str, organization_id: int) -> Optional[IOC]:
         """Get IOC by dedup hash."""
-        stmt = select(self.model).where(self.model.ioc_hash == ioc_hash)
+        stmt = select(self.model).where(
+            self.model.ioc_hash == ioc_hash,
+            self.model.organization_id == organization_id,
+        )
         result = await self.session.execute(stmt)
         return result.scalars().first()
 
-    async def get_by_value(self, ioc_value: str) -> Optional[IOC]:
+    async def get_by_value(self, ioc_value: str, organization_id: int) -> Optional[IOC]:
         """Get IOC by raw value."""
         stmt = select(self.model).where(
             and_(
                 self.model.ioc_value == ioc_value,
                 self.model.deleted_at.is_(None),
+                self.model.organization_id == organization_id,
             )
         )
         result = await self.session.execute(stmt)
         return result.scalars().first()
 
-    async def get_with_relationships(self, ioc_id: int) -> Optional[IOC]:
+    async def get_with_relationships(self, ioc_id: int, organization_id: int) -> Optional[IOC]:
         """Get IOC with eager-loaded relationships."""
         stmt = select(self.model).where(
-            self.model.id == ioc_id
+            self.model.id == ioc_id,
+            self.model.organization_id == organization_id,
         ).options(
             joinedload(self.model.relationships),
-        )
+        ).execution_options(populate_existing=True)
         result = await self.session.execute(stmt)
         return result.unique().scalars().first()
 
     async def list_iocs(
         self,
+        organization_id: int,
         ioc_type: Optional[IOCType] = None,
         severity: Optional[str] = None,
         status: Optional[IOCStatus] = None,
@@ -62,7 +68,7 @@ class IOCRepository(BaseRepository):
         limit: int = 50,
     ) -> Tuple[List[IOC], int]:
         """List IOCs with filtering and pagination."""
-        conditions = [self.model.deleted_at.is_(None)]
+        conditions = [self.model.deleted_at.is_(None), self.model.organization_id == organization_id]
 
         if ioc_type:
             conditions.append(self.model.ioc_type == ioc_type)
@@ -108,34 +114,42 @@ class IOCRepository(BaseRepository):
 
         return iocs, total
 
-    async def get_stats(self) -> dict:
+    async def get_stats(self, organization_id: int) -> dict:
         """Get IOC statistics."""
+        base = [
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        ]
+
         # By type
         type_stmt = select(self.model.ioc_type, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.ioc_type)
         type_result = dict((await self.session.execute(type_stmt)).all())
 
         # By severity
         sev_stmt = select(self.model.severity, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.severity)
         sev_result = dict((await self.session.execute(sev_stmt)).all())
 
         # By status
         stat_stmt = select(self.model.status, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.status)
         stat_result = dict((await self.session.execute(stat_stmt)).all())
 
         # By TLP
         tlp_stmt = select(self.model.tlp_level, func.count(self.model.id)).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.tlp_level)
         tlp_result = dict((await self.session.execute(tlp_stmt)).all())
 
         # Total
-        total_stmt = select(func.count(self.model.id)).where(self.model.deleted_at.is_(None))
+        total_stmt = select(func.count(self.model.id)).where(
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        )
         total = (await self.session.execute(total_stmt)).scalar() or 0
 
         return {
@@ -146,10 +160,11 @@ class IOCRepository(BaseRepository):
             "by_tlp": {k.value if hasattr(k, "value") else str(k): v for k, v in tlp_result.items()},
         }
 
-    async def search_by_value(self, query: str, limit: int = 20) -> List[IOC]:
+    async def search_by_value(self, query: str, organization_id: int, limit: int = 20) -> List[IOC]:
         """Quick lookup by IOC value (exact or prefix)."""
         stmt = select(self.model).where(
-            self.model.ioc_value.ilike(f"%{query}%")
+            self.model.ioc_value.ilike(f"%{query}%"),
+            self.model.organization_id == organization_id,
         ).order_by(
             desc(self.model.confidence)
         ).limit(limit)
@@ -191,15 +206,18 @@ class IOCRelationshipRepository(BaseRepository):
     async def get_correlated_iocs(
         self,
         ioc_id: int,
+        organization_id: Optional[int] = None,
         relationship_types: Optional[List[str]] = None,
         min_confidence: float = 0.3,
     ) -> List[Tuple[IOCRelationship, IOC]]:
-        """Get correlated IOCs with their relationship info."""
+        """Get correlated IOCs with their relationship info, scoped to org."""
         conditions = [
             self.model.source_ioc_id == ioc_id,
             self.model.deleted_at.is_(None),
             self.model.confidence >= min_confidence,
         ]
+        if organization_id is not None:
+            conditions.append(IOC.organization_id == organization_id)
         if relationship_types:
             conditions.append(self.model.relationship_type.in_(relationship_types))
 
@@ -219,23 +237,25 @@ class ThreatFeedRepository(BaseRepository):
     def __init__(self, session: AsyncSession):
         super().__init__(session, ThreatFeed)
 
-    async def list_active_feeds(self) -> List[ThreatFeed]:
+    async def list_active_feeds(self, organization_id: int) -> List[ThreatFeed]:
         """List all active threat feeds."""
         stmt = select(self.model).where(
             and_(
                 self.model.is_active == True,
                 self.model.deleted_at.is_(None),
+                self.model.organization_id == organization_id,
             )
         )
         result = await self.session.execute(stmt)
         return result.scalars().all()
 
-    async def get_active_feed_count(self) -> int:
+    async def get_active_feed_count(self, organization_id: int) -> int:
         """Count active threat feeds."""
         stmt = select(func.count(self.model.id)).where(
             and_(
                 self.model.is_active == True,
                 self.model.deleted_at.is_(None),
+                self.model.organization_id == organization_id,
             )
         )
         result = await self.session.execute(stmt)

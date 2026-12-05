@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query
+from app.dependencies.auth import AuthContext
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +21,8 @@ from app.schemas.alert import (
     AlertStatsResponse,
 )
 from app.services.alert import AlertService
-from app.dependencies import get_db, get_current_user, require_permission
+from app.dependencies import get_db, get_auth_context
+from app.dependencies.auth import AuthContext
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 @router.post("/ingest", response_model=AlertIngestResponse, status_code=http_status.HTTP_202_ACCEPTED)
 async def ingest_alerts(
     request: AlertIngestRequestList,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertIngestResponse:
     """
@@ -40,7 +42,7 @@ async def ingest_alerts(
 
     Args:
         request: Bulk alert ingestion request
-        current_user: Current user from JWT
+        auth_context: Authenticated user + organization context
         db: Database session
 
     Returns:
@@ -49,7 +51,8 @@ async def ingest_alerts(
     Permissions:
         - alerts:create (for ingestion)
     """
-    user_id = current_user.get("sub")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
 
     try:
         alert_service = AlertService(db)
@@ -58,7 +61,7 @@ async def ingest_alerts(
         alerts_data = [alert.model_dump() for alert in request.alerts]
 
         # Ingest alerts
-        result = await alert_service.ingest_alerts(alerts_data)
+        result = await alert_service.ingest_alerts(alerts_data, organization_id)
 
         logger.info(
             f"Alerts ingested by user {user_id}",
@@ -87,7 +90,7 @@ async def list_alerts(
     assigned_to: Optional[int] = Query(None, description="Filter by assignee"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertListPaginatedResponse:
     """
@@ -107,13 +110,15 @@ async def list_alerts(
     Permissions:
         - alerts:read
     """
-    user_id = current_user.get("sub")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
 
     try:
         alert_service = AlertService(db)
 
         # Get alerts
         alerts, total = await alert_service.get_alerts(
+            organization_id=organization_id,
             severity=severity,
             source=source,
             status=status,
@@ -153,10 +158,10 @@ async def list_alerts(
         )
 
 
-@router.get("/{alert_id}", response_model=AlertDetailResponse)
+@router.get("/{alert_id:int}", response_model=AlertDetailResponse)
 async def get_alert_detail(
     alert_id: int,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertDetailResponse:
     """
@@ -164,7 +169,7 @@ async def get_alert_detail(
 
     Args:
         alert_id: Alert ID
-        current_user: Current user from JWT
+        auth_context: Authenticated user + organization context
         db: Database session
 
     Returns:
@@ -173,13 +178,14 @@ async def get_alert_detail(
     Permissions:
         - alerts:read
     """
-    user_id = current_user.get("sub")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
 
     try:
         alert_service = AlertService(db)
 
         # Get alert with details
-        alert = await alert_service.get_alert_detail(alert_id)
+        alert = await alert_service.get_alert_detail(alert_id, organization_id)
 
         if not alert:
             raise HTTPException(
@@ -204,11 +210,11 @@ async def get_alert_detail(
         )
 
 
-@router.patch("/{alert_id}", response_model=AlertDetailResponse)
+@router.patch("/{alert_id:int}", response_model=AlertDetailResponse)
 async def update_alert_status(
     alert_id: int,
     request: AlertStatusUpdateRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertDetailResponse:
     """
@@ -224,7 +230,7 @@ async def update_alert_status(
     Args:
         alert_id: Alert ID
         request: Status update request
-        current_user: Current user from JWT
+        auth_context: Authenticated user + organization context
         db: Database session
 
     Returns:
@@ -233,7 +239,8 @@ async def update_alert_status(
     Permissions:
         - alerts:update
     """
-    user_id = current_user.get("sub")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
 
     try:
         alert_service = AlertService(db)
@@ -243,7 +250,7 @@ async def update_alert_status(
         new_status = AlertStatus(request.status.lower())
 
         # Update status
-        alert = await alert_service.update_alert_status(alert_id, new_status)
+        alert = await alert_service.update_alert_status(alert_id, new_status, organization_id)
 
         if not alert:
             raise HTTPException(
@@ -277,11 +284,11 @@ async def update_alert_status(
         )
 
 
-@router.post("/{alert_id}/false-positive", response_model=AlertDetailResponse)
+@router.post("/{alert_id:int}/false-positive", response_model=AlertDetailResponse)
 async def mark_false_positive(
     alert_id: int,
     request: AlertFalsePositiveRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertDetailResponse:
     """
@@ -292,7 +299,7 @@ async def mark_false_positive(
     Args:
         alert_id: Alert ID
         request: FP request with reason and feedback
-        current_user: Current user from JWT
+        auth_context: Authenticated user + organization context
         db: Database session
 
     Returns:
@@ -301,7 +308,8 @@ async def mark_false_positive(
     Permissions:
         - alerts:update
     """
-    user_id = current_user.get("sub")
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
 
     try:
         alert_service = AlertService(db)
@@ -310,6 +318,7 @@ async def mark_false_positive(
         alert = await alert_service.mark_false_positive(
             alert_id,
             reason=request.reason,
+            organization_id=organization_id,
             feedback=request.feedback,
         )
 
@@ -340,10 +349,10 @@ async def mark_false_positive(
         )
 
 
-@router.get("/stats/overview", response_model=AlertStatsResponse)
+@router.get("/summary", response_model=AlertStatsResponse)
 @cached(ttl_seconds=60, key_prefix="alert_stats")
 async def get_alert_stats(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> AlertStatsResponse:
     """
@@ -357,8 +366,9 @@ async def get_alert_stats(
     """
     try:
         alert_service = AlertService(db)
+        organization_id = ctx.organization_id
 
-        stats = await alert_service.get_stats()
+        stats = await alert_service.get_stats(organization_id)
 
         return AlertStatsResponse(**stats)
 

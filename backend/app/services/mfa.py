@@ -9,6 +9,8 @@ from typing import Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.field_encryption import decrypt_field, encrypt_field
 from app.models import User
 from app.repositories import UserRepository
 
@@ -37,6 +39,22 @@ class MFAService:
         )
         return secret, uri
 
+    @staticmethod
+    def encrypt_secret(secret: str) -> str:
+        """Encrypt a base32 TOTP secret before database persistence."""
+        return encrypt_field(secret, settings.SECRET_KEY)
+
+    @staticmethod
+    def _get_plain_secret(user: User) -> Optional[str]:
+        """Decrypt the stored MFA secret (with fallback for legacy plaintext secrets)."""
+        if not user.mfa_secret:
+            return None
+        if "." in user.mfa_secret:
+            decrypted = decrypt_field(user.mfa_secret, settings.SECRET_KEY)
+            if decrypted:
+                return decrypted
+        return user.mfa_secret
+
     async def enable(self, user: User, code: str) -> Tuple[bool, Optional[str]]:
         """Verify a TOTP code and enable MFA for the user.
 
@@ -46,18 +64,19 @@ class MFAService:
         if user.mfa_enabled:
             return False, "MFA is already enabled"
 
-        if not user.mfa_secret:
+        plain_secret = self._get_plain_secret(user)
+        if not plain_secret:
             return False, "MFA not set up. Generate a secret first."
 
         import pyotp
-        totp = pyotp.TOTP(user.mfa_secret)
+        totp = pyotp.TOTP(plain_secret)
         if not totp.verify(code, valid_window=1):
             return False, "Invalid verification code. Try again."
 
         user.mfa_enabled = True
         self.session.add(user)
         await self.session.commit()
-        logger.info(f"MFA enabled for user {user.id}")
+        logger.info("MFA enabled", extra={"user_id": user.id})
         return True, None
 
     async def disable(self, user: User, code: str) -> Tuple[bool, Optional[str]]:
@@ -69,11 +88,12 @@ class MFAService:
         if not user.mfa_enabled:
             return False, "MFA is not enabled"
 
-        if not user.mfa_secret:
+        plain_secret = self._get_plain_secret(user)
+        if not plain_secret:
             return False, "MFA not configured"
 
         import pyotp
-        totp = pyotp.TOTP(user.mfa_secret)
+        totp = pyotp.TOTP(plain_secret)
         if not totp.verify(code, valid_window=1):
             return False, "Invalid verification code."
 
@@ -81,7 +101,7 @@ class MFAService:
         user.mfa_secret = None
         self.session.add(user)
         await self.session.commit()
-        logger.info(f"MFA disabled for user {user.id}")
+        logger.info("MFA disabled", extra={"user_id": user.id})
         return True, None
 
     async def verify_code(self, user: User, code: str) -> bool:
@@ -89,9 +109,12 @@ class MFAService:
 
         Used during login to validate the MFA code.
         """
-        if not user.mfa_enabled or not user.mfa_secret:
+        if not user.mfa_enabled:
+            return False
+        plain_secret = self._get_plain_secret(user)
+        if not plain_secret:
             return False
 
         import pyotp
-        totp = pyotp.TOTP(user.mfa_secret)
+        totp = pyotp.TOTP(plain_secret)
         return totp.verify(code, valid_window=1)

@@ -2,12 +2,12 @@
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
-from app.schemas.auth import LoginRequest, TokenPair
+from app.schemas.auth import LoginRequest, MFAChallengeResponse, TokenPair
 from app.schemas.user import UserCreate, UserResponse
 from app.core.security import password_manager, jwt_manager
 from app.repositories import UserRepository
@@ -22,6 +22,70 @@ class AuthService:
         """Initialize AuthService."""
         self.session = session
         self.user_repo = UserRepository(session)
+
+    async def ensure_user_organization(self, user: User) -> Optional[int]:
+        """Return the user's primary org id, provisioning a personal workspace if none.
+
+        Idempotent. Creates (once, globally) the system ``Organization Admin``
+        Role, then an Organization + OrganizationRole + OrganizationMember so
+        the user can use every tenant-scoped endpoint immediately.
+        """
+        from sqlalchemy import select
+        from app.models.organization import Organization, OrganizationMember
+        from app.models.role import OrganizationRole, Role
+
+        try:
+            row = (await self.session.execute(
+                select(OrganizationMember.organization_id).where(
+                    OrganizationMember.user_id == user.id,
+                    OrganizationMember.deleted_at.is_(None),
+                ).limit(1)
+            )).first()
+            if row:
+                return int(row[0])
+
+            # Persist anything pending (e.g. the freshly created user) so a
+            # provisioning failure below can never roll it back.
+            await self.session.commit()
+            org_id: Optional[int] = None
+            async with self.session.begin_nested():
+                role = (await self.session.execute(
+                    select(Role).where(Role.name == "Organization Admin")
+                )).scalars().first()
+                if role is None:
+                    role = Role(
+                        name="Organization Admin",
+                        description="Organization administrator",
+                        is_system=True,
+                    )
+                    self.session.add(role)
+                    await self.session.flush()
+
+                org = Organization(
+                    name=f"{user.full_name or user.username}'s Workspace",
+                    slug=f"ws-{user.username}-{user.id}".lower(),
+                    description="Personal workspace (auto-provisioned)",
+                )
+                self.session.add(org)
+                await self.session.flush()
+
+                org_role = OrganizationRole(
+                    name="Organization Admin", organization_id=org.id, role_id=role.id
+                )
+                self.session.add(org_role)
+                await self.session.flush()
+
+                self.session.add(OrganizationMember(
+                    user_id=user.id, organization_id=org.id, role_id=org_role.id
+                ))
+                await self.session.flush()
+                org_id = int(org.id)
+            await self.session.commit()
+            logger.info("Provisioned workspace org", extra={"user_id": user.id, "org_id": org_id})
+            return org_id
+        except Exception as e:
+            logger.error(f"Failed to provision organization for user {user.id}: {e}", exc_info=True)
+            return None
 
     async def register_user(self, user_data: UserCreate) -> Tuple[Optional[User], Optional[str]]:
         """
@@ -56,31 +120,63 @@ class AuthService:
                 "is_verified": False,
                 "is_active": True,
             })
-            logger.info(f"User registered: {user.id} ({user.email})")
+            logger.info("User registered", extra={"user_id": user.id})
+            # Every user needs an organization — all SOC endpoints are tenant-scoped.
+            await self.ensure_user_organization(user)
             return user, None
         except Exception as e:
             logger.error(f"Failed to register user: {str(e)}")
             return None, str(e)
 
-    async def login_user(self, login_data: LoginRequest) -> Tuple[Optional[TokenPair], Optional[str]]:
+    async def issue_tokens_for_user(self, user: User) -> TokenPair:
+        """Issue an access + refresh JWT pair for a verified user."""
+        primary_org_id = await self.ensure_user_organization(user)
+
+        token_data = {
+            "sub": str(user.id),
+            "email": user.email,
+            "username": user.username,
+            "is_superuser": user.is_superuser,
+        }
+        if primary_org_id:
+            token_data["org_id"] = primary_org_id
+
+        access_token = jwt_manager.create_access_token(data=token_data)
+        refresh_token = jwt_manager.create_refresh_token(
+            data={"sub": str(user.id)}
+        )
+
+        return TokenPair(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_type="bearer",
+        )
+
+    async def login_user(
+        self,
+        login_data: LoginRequest,
+        *,
+        skip_mfa: bool = False,
+    ) -> Tuple[Optional[Union[TokenPair, MFAChallengeResponse]], Optional[str]]:
         """
-        Authenticate a user and return JWT tokens.
+        Authenticate a user and return JWT tokens or an MFA challenge.
 
         Args:
             login_data: Login credentials
+            skip_mfa: Internal flag used after MFA challenge verification
 
         Returns:
-            Tuple of (TokenPair, error_message). If successful, error_message is None.
+            Tuple of (TokenPair | MFAChallengeResponse, error_message).
         """
         # Find user by email
         user = await self.user_repo.get_by_email(login_data.email)
         if not user:
-            logger.warning(f"Login failed: user not found ({login_data.email})")
+            logger.warning("Login failed: user not found")
             return None, "Invalid credentials"
 
         # Check if user is active
         if not user.is_active:
-            logger.warning(f"Login failed: user inactive ({login_data.email})")
+            logger.warning("Login failed: user inactive")
             return None, "User account is disabled"
 
         # Check if account is temporarily locked
@@ -93,7 +189,7 @@ class AuthService:
                 if lockout_time > now:
                     remaining_minutes = int((lockout_time - now).total_seconds() / 60)
                     logger.warning(
-                        f"Login failed: account locked ({login_data.email}), "
+                        "Login failed: account locked, "
                         f"{remaining_minutes} minutes remaining"
                     )
                     return None, f"Account is locked. Try again in {remaining_minutes} minutes."
@@ -102,12 +198,10 @@ class AuthService:
                     user.locked_until = None
                     user.failed_login_attempts = 0
                     self.session.add(user)
-                    await self.session.commit()
             except Exception:
                 # Invalid format — clear the lockout
                 user.locked_until = None
                 self.session.add(user)
-                await self.session.commit()
 
         # Verify password
         if not password_manager.verify_password(login_data.password, user.password_hash):
@@ -121,7 +215,7 @@ class AuthService:
             self.session.add(user)
             await self.session.commit()
 
-            logger.warning(f"Login failed: invalid password ({login_data.email})")
+            logger.warning("Login failed: invalid password")
             return None, "Invalid credentials"
 
         # Reset failed attempts on successful login
@@ -130,44 +224,26 @@ class AuthService:
         self.session.add(user)
         await self.session.commit()
 
+        # Enforce MFA when enabled on the account
+        if user.mfa_enabled and not skip_mfa:
+            if login_data.mfa_code:
+                from app.services.mfa import MFAService
+
+                mfa_service = MFAService(self.session)
+                if not await mfa_service.verify_code(user, login_data.mfa_code):
+                    logger.warning("Login failed: invalid MFA code", extra={"user_id": user.id})
+                    return None, "Invalid MFA code"
+            else:
+                mfa_token = jwt_manager.create_mfa_challenge_token(
+                    {"sub": str(user.id), "email": user.email}
+                )
+                return MFAChallengeResponse(mfa_token=mfa_token), None
+
         # Generate tokens
         try:
-            # Get user's primary organization (first membership)
-            primary_org_id = None
-            try:
-                from sqlalchemy import select
-                from app.models.organization import OrganizationMember
-                stmt = select(OrganizationMember.organization_id).where(
-                    OrganizationMember.user_id == user.id
-                ).limit(1)
-                result = await self.session.execute(stmt)
-                row = result.one_or_none()
-                if row:
-                    primary_org_id = str(row[0])
-            except Exception:
-                pass  # Non-critical — org_id will be absent from token
-
-            token_data = {
-                "sub": str(user.id),
-                "email": user.email,
-                "username": user.username,
-                "is_superuser": user.is_superuser,
-            }
-            if primary_org_id:
-                token_data["org_id"] = primary_org_id
-
-            access_token = jwt_manager.create_access_token(data=token_data)
-            refresh_token = jwt_manager.create_refresh_token(
-                data={"sub": str(user.id)}
-            )
-
-            logger.info(f"User logged in: {user.id} ({user.email})")
-
-            return TokenPair(
-                access_token=access_token,
-                refresh_token=refresh_token,
-                token_type="bearer",
-            ), None
+            token_pair = await self.issue_tokens_for_user(user)
+            logger.info("User logged in", extra={"user_id": user.id})
+            return token_pair, None
         except Exception as e:
             logger.error(f"Failed to generate tokens: {str(e)}")
             return None, "Failed to generate authentication tokens"
@@ -187,6 +263,9 @@ class AuthService:
         if not payload:
             return None, "Invalid refresh token"
 
+        if payload.get("type") != "refresh":
+            return None, "Invalid refresh token type"
+
         user_id_str = payload.get("sub")
         jti = payload.get("jti")
         if not user_id_str or not jti:
@@ -198,10 +277,28 @@ class AuthService:
         except (ValueError, TypeError):
             return None, "Invalid user ID in token"
 
-        # Get user to verify they still exist and are active
+        # Get user to verify they still exist, are active, not locked, and token not mass-revoked
         user = await self.user_repo.get_active(user_id)
         if not user:
             return None, "User not found or inactive"
+
+        if user.locked_until is not None:
+            lock_until = user.locked_until
+            if lock_until.tzinfo is None:
+                lock_until = lock_until.replace(tzinfo=timezone.utc)
+            if lock_until > datetime.now(timezone.utc):
+                return None, "User account is locked"
+
+        if user.tokens_valid_after is not None:
+            valid_after = user.tokens_valid_after
+            if valid_after.tzinfo is None:
+                valid_after = valid_after.replace(tzinfo=timezone.utc)
+            iat = payload.get("iat")
+            if iat is None:
+                return None, "Refresh token has been revoked"
+            token_iat = datetime.fromtimestamp(float(iat), tz=timezone.utc)
+            if token_iat < valid_after:
+                return None, "Refresh token has been revoked"
 
         # Blacklist the old refresh token (rotation)
         try:
@@ -226,39 +323,7 @@ class AuthService:
 
         # Generate new token pair
         try:
-            # Re-fetch org membership for the new token
-            new_primary_org_id = None
-            try:
-                from sqlalchemy import select
-                from app.models.organization import OrganizationMember
-                stmt = select(OrganizationMember.organization_id).where(
-                    OrganizationMember.user_id == user.id
-                ).limit(1)
-                result = await self.session.execute(stmt)
-                row = result.one_or_none()
-                if row:
-                    new_primary_org_id = str(row[0])
-            except Exception:
-                pass
-
-            new_token_data = {
-                "sub": str(user.id),
-                "email": user.email,
-                "username": user.username,
-                "is_superuser": user.is_superuser,
-            }
-            if new_primary_org_id:
-                new_token_data["org_id"] = new_primary_org_id
-
-            new_access_token = jwt_manager.create_access_token(data=new_token_data)
-            new_refresh_token = jwt_manager.create_refresh_token(
-                data={"sub": str(user.id)}
-            )
-            return TokenPair(
-                access_token=new_access_token,
-                refresh_token=new_refresh_token,
-                token_type="bearer",
-            ), None
+            return await self.issue_tokens_for_user(user), None
         except Exception as e:
             logger.error(f"Failed to generate tokens: {str(e)}")
             return None, "Failed to generate authentication tokens"

@@ -22,32 +22,38 @@ class AlertRepository(BaseRepository):
         """Initialize AlertRepository."""
         super().__init__(session, Alert)
 
-    async def get_by_hash(self, alert_hash: str) -> Optional[Alert]:
+    async def get_by_hash(self, alert_hash: str, organization_id: int) -> Optional[Alert]:
         """
         Get alert by hash (for deduplication).
 
         Args:
             alert_hash: Alert hash (SHA256)
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Alert if found, None otherwise
         """
-        stmt = select(self.model).where(self.model.alert_hash == alert_hash)
+        stmt = select(self.model).where(
+            self.model.alert_hash == alert_hash,
+            self.model.organization_id == organization_id,
+        )
         result = await self.session.execute(stmt)
         return result.scalars().first()
 
-    async def get_with_details(self, alert_id: int) -> Optional[Alert]:
+    async def get_with_details(self, alert_id: int, organization_id: int) -> Optional[Alert]:
         """
         Get alert with all related data (notes, MITRE mappings).
 
         Args:
             alert_id: Alert ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Alert with joined relationships
         """
         stmt = select(self.model).where(
-            self.model.id == alert_id
+            self.model.id == alert_id,
+            self.model.organization_id == organization_id,
         ).options(
             joinedload(self.model.notes),
             joinedload(self.model.mitre_mappings),
@@ -58,6 +64,7 @@ class AlertRepository(BaseRepository):
 
     async def list_alerts(
         self,
+        organization_id: int,
         severity: Optional[AlertSeverity] = None,
         source: Optional[str] = None,
         status: Optional[AlertStatus] = None,
@@ -70,6 +77,7 @@ class AlertRepository(BaseRepository):
         List alerts with filtering and pagination.
 
         Args:
+            organization_id: Organization ID for tenant isolation
             severity: Filter by severity
             source: Filter by source
             status: Filter by status
@@ -82,7 +90,7 @@ class AlertRepository(BaseRepository):
             Tuple of (alerts, total_count)
         """
         # Build filter conditions
-        conditions = [self.model.deleted_at.is_(None)]
+        conditions = [self.model.deleted_at.is_(None), self.model.organization_id == organization_id]
 
         if severity:
             conditions.append(self.model.severity == severity)
@@ -116,6 +124,7 @@ class AlertRepository(BaseRepository):
     async def search_alerts(
         self,
         query: str,
+        organization_id: int,
         severity: Optional[AlertSeverity] = None,
         page: int = 1,
         limit: int = 50,
@@ -125,6 +134,7 @@ class AlertRepository(BaseRepository):
 
         Args:
             query: Search query string
+            organization_id: Organization ID for tenant isolation
             severity: Optional severity filter
             page: Page number
             limit: Items per page
@@ -132,7 +142,7 @@ class AlertRepository(BaseRepository):
         Returns:
             Tuple of (alerts, total_count)
         """
-        conditions = [self.model.deleted_at.is_(None)]
+        conditions = [self.model.deleted_at.is_(None), self.model.organization_id == organization_id]
 
         # Search in title and description
         search_pattern = f"%{query}%"
@@ -192,7 +202,7 @@ class AlertRepository(BaseRepository):
             extra={"alert_id": alert_id, "status": new_status.value},
         )
 
-        return await self.get_with_details(alert_id)
+        return await self.get_with_details(alert_id, alert.organization_id)
 
     async def mark_false_positive(
         self,
@@ -228,21 +238,29 @@ class AlertRepository(BaseRepository):
             extra={"alert_id": alert_id, "reason": reason},
         )
 
-        return await self.get_with_details(alert_id)
+        return await self.get_with_details(alert_id, alert.organization_id)
 
-    async def get_stats(self) -> dict:
+    async def get_stats(self, organization_id: int) -> dict:
         """
         Get alert statistics.
+
+        Args:
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Dict with count by severity and status
         """
+        base_conditions = [
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        ]
+
         # Count by severity
         severity_stmt = select(
             self.model.severity,
             func.count(self.model.id).label("count"),
         ).where(
-            self.model.deleted_at.is_(None)
+            *base_conditions
         ).group_by(self.model.severity)
 
         severity_result = await self.session.execute(severity_stmt)
@@ -258,7 +276,7 @@ class AlertRepository(BaseRepository):
             self.model.status,
             func.count(self.model.id).label("count"),
         ).where(
-            self.model.deleted_at.is_(None)
+            *base_conditions
         ).group_by(self.model.status)
 
         status_result = await self.session.execute(status_stmt)
@@ -281,18 +299,20 @@ class AlertNoteRepository(BaseRepository):
         """Initialize AlertNoteRepository."""
         super().__init__(session, AlertNote)
 
-    async def get_alert_notes(self, alert_id: int) -> List[AlertNote]:
+    async def get_alert_notes(self, alert_id: int, organization_id: int) -> List[AlertNote]:
         """
         Get all notes for an alert.
 
         Args:
             alert_id: Alert ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             List of notes
         """
         stmt = select(self.model).where(
-            self.model.alert_id == alert_id
+            self.model.alert_id == alert_id,
+            self.model.organization_id == organization_id,
         ).order_by(desc(self.model.created_at))
 
         result = await self.session.execute(stmt)
@@ -306,18 +326,20 @@ class AlertMitreMappingRepository(BaseRepository):
         """Initialize AlertMitreMappingRepository."""
         super().__init__(session, AlertMitreMapping)
 
-    async def get_alert_mappings(self, alert_id: int) -> List[AlertMitreMapping]:
+    async def get_alert_mappings(self, alert_id: int, organization_id: int) -> List[AlertMitreMapping]:
         """
         Get all MITRE mappings for an alert.
 
         Args:
             alert_id: Alert ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             List of MITRE mappings
         """
         stmt = select(self.model).where(
-            self.model.alert_id == alert_id
+            self.model.alert_id == alert_id,
+            self.model.organization_id == organization_id,
         ).order_by(self.model.tactic)
 
         result = await self.session.execute(stmt)

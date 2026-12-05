@@ -1,5 +1,5 @@
 # Multi-stage build for production-ready image
-FROM python:3.12-slim as builder
+FROM python:3.12-slim AS builder
 
 WORKDIR /tmp
 

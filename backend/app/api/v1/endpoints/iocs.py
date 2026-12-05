@@ -4,6 +4,7 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, status
+from app.dependencies.auth import AuthContext
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import cached
@@ -22,7 +23,8 @@ from app.schemas.ioc import (
     IOCRelationshipResponse,
 )
 from app.services.ioc import IOCService
-from app.dependencies import get_db, get_current_user
+from app.dependencies import get_db, get_auth_context
+from app.dependencies.auth import AuthContext
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/iocs", tags=["iocs"])
 @router.post("/ingest", response_model=IOCIngestResponse, status_code=status.HTTP_202_ACCEPTED)
 async def ingest_iocs(
     request: IOCIngestRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCIngestResponse:
     """Bulk ingest IOCs with deduplication."""
@@ -40,6 +42,7 @@ async def ingest_iocs(
         service = IOCService(db)
         result = await service.ingest_iocs(
             [item.model_dump() for item in request.iocs],
+            organization_id=ctx.organization_id,
         )
         return IOCIngestResponse(**result)
     except Exception as e:
@@ -61,13 +64,14 @@ async def list_iocs(
     search: Optional[str] = Query(None, description="Search across IOC values"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=200, description="Items per page"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCListPaginatedResponse:
     """List IOCs with filtering and pagination."""
     try:
         service = IOCService(db)
         iocs, total = await service.list_iocs(
+            organization_id=ctx.organization_id,
             ioc_type=ioc_type,
             severity=severity,
             status=status,
@@ -111,16 +115,17 @@ async def list_iocs(
 @router.get("/lookup", response_model=IOCDetailResponse)
 async def lookup_ioc(
     value: str = Query(..., description="IOC value to look up"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCDetailResponse:
     """Lookup an IOC by value."""
     try:
         service = IOCService(db)
-        results = await service.lookup_ioc(value)
+        org_id = ctx.organization_id
+        results = await service.lookup_ioc(value, org_id)
         if not results:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IOC not found")
-        ioc = await service.get_ioc(results[0].id)
+        ioc = await service.get_ioc(results[0].id, org_id)
         return IOCDetailResponse.model_validate(ioc)
     except HTTPException:
         raise
@@ -129,16 +134,16 @@ async def lookup_ioc(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to lookup IOC")
 
 
-@router.get("/{ioc_id}", response_model=IOCDetailResponse)
+@router.get("/{ioc_id:int}", response_model=IOCDetailResponse)
 async def get_ioc_detail(
     ioc_id: int,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCDetailResponse:
     """Get IOC full details with relationships."""
     try:
         service = IOCService(db)
-        ioc = await service.get_ioc(ioc_id)
+        ioc = await service.get_ioc(ioc_id, ctx.organization_id)
         if not ioc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="IOC not found")
         return IOCDetailResponse.model_validate(ioc)
@@ -149,11 +154,11 @@ async def get_ioc_detail(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve IOC")
 
 
-@router.post("/{ioc_id}/enrich", response_model=IOCDetailResponse)
+@router.post("/{ioc_id:int}/enrich", response_model=IOCDetailResponse)
 async def enrich_ioc(
     ioc_id: int,
     request: IOCEnrichRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCDetailResponse:
     """Enrich an IOC with external threat intelligence."""
@@ -161,6 +166,7 @@ async def enrich_ioc(
         service = IOCService(db)
         ioc, error = await service.enrich_ioc(
             ioc_id,
+            organization_id=ctx.organization_id,
             enrichment_source=request.enrichment_source,
             force=request.force,
         )
@@ -180,13 +186,14 @@ async def enrich_ioc(
 @router.post("/correlate", response_model=IOCCorrelateResponse)
 async def correlate_iocs(
     request: IOCCorrelateRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCCorrelateResponse:
     """Find IOCs correlated to the given IOC by shared attributes."""
     try:
         service = IOCService(db)
         result, error = await service.correlate_ioc(
+            organization_id=ctx.organization_id,
             ioc_id=request.ioc_id,
             ioc_value=request.ioc_value,
             ioc_type=request.ioc_type,
@@ -243,13 +250,16 @@ async def correlate_iocs(
 @router.post("/feed-subscribe", response_model=ThreatFeedResponse, status_code=status.HTTP_201_CREATED)
 async def subscribe_threat_feed(
     request: ThreatFeedSubscribeRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ThreatFeedResponse:
     """Subscribe to an external threat feed."""
     try:
         service = IOCService(db)
-        feed, error = await service.subscribe_feed(request.model_dump())
+        feed, error = await service.subscribe_feed(
+            request.model_dump(),
+            organization_id=ctx.organization_id,
+        )
         if error:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
         return ThreatFeedResponse.model_validate(feed)
@@ -260,16 +270,16 @@ async def subscribe_threat_feed(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to subscribe to feed")
 
 
-@router.get("/stats/overview", response_model=IOCStatsResponse)
+@router.get("/summary", response_model=IOCStatsResponse)
 @cached(ttl_seconds=60, key_prefix="ioc_stats")
 async def get_ioc_stats(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> IOCStatsResponse:
     """Get IOC statistics overview."""
     try:
         service = IOCService(db)
-        stats = await service.get_stats()
+        stats = await service.get_stats(ctx.organization_id)
         return IOCStatsResponse(**stats)
     except Exception as e:
         logger.error(f"Failed to get IOC stats: {str(e)}", exc_info=True)

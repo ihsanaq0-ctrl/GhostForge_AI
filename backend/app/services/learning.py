@@ -10,7 +10,7 @@ PostgreSQL persistence by implementing the same interface against SQLAlchemy.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple, ClassVar
 
 from app.orchestrator.base.types import TaskType
@@ -40,9 +40,11 @@ class ExperienceRecord:
         error_message: Optional[str] = None,
         findings_summary: Optional[str] = None,
         recommendation_count: int = 0,
+        organization_id: Optional[int] = None,
     ) -> None:
         ExperienceRecord._id_counter += 1
         self.id = ExperienceRecord._id_counter
+        self.organization_id = organization_id
         self.task_id = task_id
         self.decision_id = decision_id
         self.plan_id = plan_id
@@ -64,8 +66,8 @@ class ExperienceRecord:
         # Learning state
         self.improved_since: bool = False
         self.training_included: bool = False
-        self.created_at: datetime = datetime.utcnow()
-        self.updated_at: datetime = datetime.utcnow()
+        self.created_at: datetime = datetime.now(timezone.utc)
+        self.updated_at: datetime = datetime.now(timezone.utc)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to dict for API responses."""
@@ -124,6 +126,7 @@ class InMemoryExperienceStore(AbstractExperienceStore):
         error_message: Optional[str] = None,
         findings_summary: Optional[str] = None,
         recommendation_count: int = 0,
+        organization_id: Optional[int] = None,
     ) -> ExperienceRecord:
         """Record an orchestration outcome as an experience.
 
@@ -148,16 +151,24 @@ class InMemoryExperienceStore(AbstractExperienceStore):
         async with self._lock:
             # Prevent duplicate decision_ids
             if decision_id in self._records:
+                existing = self._records[decision_id]
+                if (
+                    organization_id is not None
+                    and existing.organization_id is not None
+                    and existing.organization_id != organization_id
+                ):
+                    raise ValueError(f"Decision {decision_id} belongs to another organization")
+                if existing.organization_id is None and organization_id is not None:
+                    existing.organization_id = organization_id
                 self._logger.warning(
                     "Duplicate decision_id, updating instead",
                     extra={"decision_id": decision_id},
                 )
-                existing = self._records[decision_id]
                 existing.success = success
                 existing.confidence_score = confidence_score
                 existing.execution_time_ms = execution_time_ms
                 existing.error_message = error_message
-                existing.updated_at = datetime.utcnow()
+                existing.updated_at = datetime.now(timezone.utc)
                 return existing
 
             record = ExperienceRecord(
@@ -172,6 +183,7 @@ class InMemoryExperienceStore(AbstractExperienceStore):
                 error_message=error_message,
                 findings_summary=findings_summary,
                 recommendation_count=recommendation_count,
+                organization_id=organization_id,
             )
 
             self._records[decision_id] = record
@@ -199,21 +211,9 @@ class InMemoryExperienceStore(AbstractExperienceStore):
         feedback_type: str,
         score: float,
         notes: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> ExperienceRecord:
-        """Record analyst feedback on a past decision.
-
-        Args:
-            decision_id: Decision ID to attach feedback to
-            feedback_type: 'helpful', 'incorrect', or 'correction'
-            score: Rating (-1.0 to 1.0)
-            notes: Optional analyst notes
-
-        Returns:
-            Updated ExperienceRecord
-
-        Raises:
-            ValueError: If decision_id not found or feedback_type invalid
-        """
+        """Record analyst feedback on a past decision."""
         if feedback_type not in ("helpful", "incorrect", "correction"):
             raise ValueError(
                 f"Invalid feedback_type '{feedback_type}'. "
@@ -225,14 +225,16 @@ class InMemoryExperienceStore(AbstractExperienceStore):
 
         async with self._lock:
             record = self._records.get(decision_id)
-            if record is None:
+            if record is None or (
+                organization_id is not None and record.organization_id != organization_id
+            ):
                 raise ValueError(f"Decision {decision_id} not found")
 
             record.feedback_type = feedback_type
             record.feedback_score = score
             record.analyst_notes = notes
             record.has_feedback = True
-            record.updated_at = datetime.utcnow()
+            record.updated_at = datetime.now(timezone.utc)
 
             self._logger.info(
                 "Feedback recorded",
@@ -248,11 +250,16 @@ class InMemoryExperienceStore(AbstractExperienceStore):
     # ====== Query Operations ======
 
     async def get_experience_by_decision(
-        self, decision_id: str
+        self, decision_id: str, organization_id: Optional[int] = None
     ) -> Optional[ExperienceRecord]:
-        """Look up an experience by decision_id."""
+        """Look up an experience by decision_id, enforcing tenant ownership."""
         async with self._lock:
-            return self._records.get(decision_id)
+            record = self._records.get(decision_id)
+            if record is None:
+                return None
+            if organization_id is not None and record.organization_id != organization_id:
+                return None
+            return record
 
     async def get_experiences(
         self,
@@ -260,22 +267,15 @@ class InMemoryExperienceStore(AbstractExperienceStore):
         limit: int = 50,
         offset: int = 0,
         has_feedback: Optional[bool] = None,
+        organization_id: Optional[int] = None,
     ) -> Tuple[List[ExperienceRecord], int]:
-        """Query experiences with optional filters.
-
-        Args:
-            task_type: Filter by task type (e.g., "investigation")
-            limit: Max results (default 50)
-            offset: Pagination offset
-            has_feedback: Filter by whether feedback exists
-
-        Returns:
-            Tuple of (records list, total count)
-        """
+        """Query experiences with optional filters."""
         async with self._lock:
             records = list(self._records.values())
 
         # Apply filters
+        if organization_id is not None:
+            records = [r for r in records if r.organization_id == organization_id]
         if task_type:
             records = [r for r in records if r.task_type == task_type]
         if has_feedback is not None:
@@ -289,20 +289,15 @@ class InMemoryExperienceStore(AbstractExperienceStore):
 
         return paginated, total
 
-    async def get_success_rate(self, task_type: str) -> Optional[float]:
-        """Get success rate for a task type.
-
-        Used by PlanningEngine to adjust confidence scores.
-
-        Args:
-            task_type: Task type to query
-
-        Returns:
-            Success rate (0.0-1.0) or None if no experiences
-        """
+    async def get_success_rate(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Optional[float]:
+        """Get success rate for a task type."""
         async with self._lock:
             records = [
-                r for r in self._records.values() if r.task_type == task_type
+                r for r in self._records.values()
+                if r.task_type == task_type
+                and (organization_id is None or r.organization_id == organization_id)
             ]
 
         if not records:
@@ -311,14 +306,13 @@ class InMemoryExperienceStore(AbstractExperienceStore):
         successes = sum(1 for r in records if r.success)
         return successes / len(records)
 
-    async def get_analytics(self) -> Dict[str, Any]:
-        """Get aggregate analytics across all task types.
-
-        Returns:
-            Dictionary with analytics data
-        """
+    async def get_analytics(self, organization_id: Optional[int] = None) -> Dict[str, Any]:
+        """Get aggregate analytics across all task types."""
         async with self._lock:
-            records = list(self._records.values())
+            records = [
+                r for r in self._records.values()
+                if organization_id is None or r.organization_id == organization_id
+            ]
 
         total = len(records)
         if total == 0:
@@ -403,20 +397,15 @@ class InMemoryExperienceStore(AbstractExperienceStore):
             "by_feedback_type": by_feedback,
         }
 
-    async def get_learning_stats(self, task_type: str) -> Dict[str, Any]:
-        """Get learning stats for a specific task type.
-
-        Used by PlanningEngine to determine confidence adjustments.
-
-        Args:
-            task_type: Task type to query
-
-        Returns:
-            Dictionary with learning stats
-        """
+    async def get_learning_stats(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """Get learning stats for a specific task type."""
         async with self._lock:
             records = [
-                r for r in self._records.values() if r.task_type == task_type
+                r for r in self._records.values()
+                if r.task_type == task_type
+                and (organization_id is None or r.organization_id == organization_id)
             ]
 
         total = len(records)
@@ -462,10 +451,14 @@ class InMemoryExperienceStore(AbstractExperienceStore):
             "trend": trend,
         }
 
-    async def get_feedback_count(self) -> int:
+    async def get_feedback_count(self, organization_id: Optional[int] = None) -> int:
         """Get total number of experiences with feedback."""
         async with self._lock:
-            return sum(1 for r in self._records.values() if r.has_feedback)
+            return sum(
+                1 for r in self._records.values()
+                if r.has_feedback
+                and (organization_id is None or r.organization_id == organization_id)
+            )
 
     async def health_check(self) -> Dict[str, Any]:
         """Health check for the experience store."""
@@ -504,22 +497,12 @@ class FeedbackService:
         feedback_type: str,
         score: float,
         notes: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Record feedback and return adjustment info.
-
-        Args:
-            decision_id: Decision ID
-            feedback_type: 'helpful', 'incorrect', 'or 'correction'
-            score: Rating (-1.0 to 1.0)
-            notes: Optional notes
-
-        Returns:
-            Dict with feedback result and confidence adjustment
-
-        Raises:
-            ValueError: If decision not found
-        """
-        record = await self._store.get_experience_by_decision(decision_id)
+        """Record feedback and return adjustment info."""
+        record = await self._store.get_experience_by_decision(
+            decision_id, organization_id=organization_id
+        )
         if record is None:
             raise ValueError(f"Decision {decision_id} not found in experience store")
 
@@ -531,6 +514,7 @@ class FeedbackService:
             feedback_type=feedback_type,
             score=score,
             notes=notes,
+            organization_id=organization_id,
         )
 
         # Compute confidence adjustment based on feedback

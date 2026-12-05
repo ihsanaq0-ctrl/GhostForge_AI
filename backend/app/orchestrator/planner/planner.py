@@ -374,20 +374,26 @@ class PlanningEngine:
 
         # Fallback to capability-based search
         if not agents:
+            from app.agents.base.types import AgentCapability
+
             capability_map = {
-                TaskType.ALERT: ["threat_hunting", "incident_response"],
-                TaskType.INVESTIGATION: ["log_analysis", "forensics"],
-                TaskType.THREAT_HUNT: ["threat_hunting", "ioc_enrichment"],
-                TaskType.INCIDENT_RESPONSE: ["incident_response", "forensics"],
-                TaskType.FORENSICS: ["forensics", "log_analysis"],
-                TaskType.THREAT_INTEL: ["ioc_enrichment", "threat_intel"],
-                TaskType.RED_TEAM: ["attack_surface", "vulnerability_scan"],
-                TaskType.VULNERABILITY_ASSESSMENT: ["vulnerability_scan", "recon"],
+                TaskType.ALERT: [AgentCapability.THREAT_HUNTING, AgentCapability.INCIDENT_RESPONSE],
+                TaskType.INVESTIGATION: [AgentCapability.LOG_ANALYSIS, AgentCapability.FORENSICS],
+                TaskType.THREAT_HUNT: [AgentCapability.THREAT_HUNTING, AgentCapability.IOC_ENRICHMENT],
+                TaskType.INCIDENT_RESPONSE: [AgentCapability.INCIDENT_RESPONSE, AgentCapability.FORENSICS],
+                TaskType.FORENSICS: [AgentCapability.FORENSICS, AgentCapability.LOG_ANALYSIS],
+                TaskType.THREAT_INTEL: [AgentCapability.IOC_ENRICHMENT, AgentCapability.THREAT_HUNTING],
+                TaskType.RED_TEAM: [AgentCapability.ATTACK_SURFACE, AgentCapability.VULNERABILITY_SCAN],
+                TaskType.VULNERABILITY_ASSESSMENT: [AgentCapability.VULNERABILITY_SCAN, AgentCapability.RECON],
             }
-            required_capabilities = capability_map.get(task_type, ["incident_response"])
-            agents = await self.agent_registry.find_agents_by_capability(
-                capability=required_capabilities[0], available_only=True
-            )
+            required_capabilities = capability_map.get(task_type, [AgentCapability.INCIDENT_RESPONSE])
+            for cap in required_capabilities:
+                found = await self.agent_registry.find_agents_by_capability(
+                    capability=cap, available_only=True
+                )
+                for a in found:
+                    if a not in agents:
+                        agents.append(a)
 
         if not agents:
             logger.warning(

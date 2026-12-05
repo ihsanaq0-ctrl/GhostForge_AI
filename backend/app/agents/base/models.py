@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for the Agent Registry system."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, ClassVar, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -26,7 +26,7 @@ class AgentMetadata(BaseModel):
     )
     enabled: bool = Field(default=True, description="Whether agent is enabled")
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None),
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         description="Creation timestamp (UTC)",
     )
     config: Dict[str, Any] = Field(
@@ -49,7 +49,7 @@ class AgentRuntimeState(BaseModel):
     agent_id: UUID = Field(description="Agent ID")
     status: AgentStatus = Field(default=AgentStatus.INITIALIZING, description="Current status")
     last_heartbeat: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None),
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         description="Last heartbeat timestamp",
     )
     active_task_id: Optional[str] = Field(default=None, description="Currently executing task")
@@ -88,6 +88,11 @@ class AgentExecutionResult(BaseModel):
         default=None,
         description="Decision ID for outcome learning and feedback engine (Phase 3+). Example: DEC-1029",
     )
+
+    @property
+    def reason(self) -> Optional[str]:
+        """Backward-compatible alias for ``error`` used by RL agents."""
+        return self.error
 
 
 class AgentHealthReport(BaseModel):

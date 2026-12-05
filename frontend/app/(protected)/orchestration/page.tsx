@@ -33,11 +33,15 @@ export default function OrchestrationPage() {
     setLoading(true);
     setError(null);
     Promise.all([
-      api.get<Record<string, number>>('/api/v1/orchestration/stats').catch(() => null),
+      api.get<Record<string, number>>('/api/v1/orchestration/summary').catch(() => null),
       api.get<{ tasks: TaskItem[] }>('/api/v1/orchestration/tasks').catch(() => null),
     ]).then(([statsData, tasksData]) => {
-      if (statsData) setStats(statsData);
-      if (tasksData?.tasks) setTasks(tasksData.tasks);
+      if (!statsData && !tasksData) {
+        setError('Unable to load orchestration data. Ensure the backend is running.');
+      } else {
+        if (statsData) setStats(statsData);
+        if (tasksData?.tasks) setTasks(tasksData.tasks);
+      }
       setLoading(false);
     }).catch((err) => { setError(err.message); setLoading(false); });
   };

@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -51,7 +51,7 @@ class AnalystFeedback(BaseModel):
     was_incorrect: bool = False
     correction: Optional[str] = None
     notes: Optional[str] = None
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ActionOutcome(BaseModel):
@@ -116,7 +116,7 @@ class Experience(BaseModel):
     outcome: Optional[ActionOutcome] = None
 
     policy_version: int
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     training_included: bool = False
 
 
@@ -130,4 +130,4 @@ class PolicyUpdate(BaseModel):
     mean_reward: float
     loss_final: float
     validation_passed: bool
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

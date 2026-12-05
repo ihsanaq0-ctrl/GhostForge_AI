@@ -24,48 +24,28 @@ Qdrant initialization script that:
 - Performs health checks
 - Displays initialization summary
 
-## Collections
+## Collection
 
-### conversation_embeddings
-Stores embeddings of conversation messages for semantic search within agent conversations.
-- Dimensions: 1536 (OpenAI embeddings)
+### ghostforge_memories
+Primary vector collection used by `QdrantBackend` and `infra/qdrant-init-qdrant.sh` for agent memory, conversation context, and semantic retrieval.
+- Dimensions: 384 (default `all-MiniLM-L6-v2` / local sentence-transformers embeddings)
 - Distance: Cosine similarity
-- Purpose: Find similar conversation passages
-
-### agent_memory
-Stores agent memory embeddings with metadata for context retrieval.
-- Dimensions: 1536
-- Distance: Cosine similarity
-- Payloads: agent_id, memory_type, timestamp, relevance_score
-- Purpose: Semantic memory retrieval for agents
-
-### knowledge_base
-Stores document embeddings from knowledge base sources.
-- Dimensions: 1536
-- Distance: Cosine similarity
-- Payloads: document_id, source, created_at
-- Purpose: Document retrieval for RAG
-
-### task_embeddings
-Stores embeddings of task descriptions for task similarity and routing.
-- Dimensions: 1536
-- Distance: Cosine similarity
-- Payloads: task_id, agent_id, priority, created_at
-- Purpose: Task similarity search and optimal agent selection
+- Payload keyword indexes: `organization_id`, `scope`, `memory_type`, `user_id`, `agent_id`, `conversation_id`
+- Purpose: Org-isolated semantic memory and knowledge retrieval
 
 ## Setup Instructions
 
 ### Quick Start
 ```bash
 # 1. Start Qdrant container
-docker-compose up -d qdrant
+docker compose up -d qdrant
 
-# 2. Initialize collections
-chmod +x init-qdrant.sh
-./init-qdrant.sh http://localhost:6333 your-api-key
+# 2. Initialize collection & payload indexes
+chmod +x infra/qdrant-init-qdrant.sh
+./infra/qdrant-init-qdrant.sh http://localhost:6333 your-api-key
 
 # 3. Verify connection
-curl -H "api-key: your-api-key" http://localhost:6333/health
+curl -H "api-key: your-api-key" http://localhost:6333/healthz
 ```
 
 ### Production Configuration
@@ -105,16 +85,19 @@ performance:
 
 ### Insert Embeddings
 ```bash
-# Add conversation embedding
-curl -X PUT "http://localhost:6333/collections/conversation_embeddings/points?wait=true" \
+# Add memory embedding
+curl -X PUT "http://localhost:6333/collections/ghostforge_memories/points?wait=true" \
   -H "api-key: your-api-key" \
   -H "Content-Type: application/json" \
   -d '{
     "points": [
       {
         "id": 1,
-        "vector": [0.1, 0.2, ..., 1.5],
+        "vector": [0.1, 0.2, ..., 0.3],
         "payload": {
+          "organization_id": "org-123",
+          "scope": "organizational",
+          "memory_type": "semantic",
           "conversation_id": "conv-123",
           "message_id": "msg-456"
         }
@@ -126,11 +109,11 @@ curl -X PUT "http://localhost:6333/collections/conversation_embeddings/points?wa
 ### Semantic Search
 ```bash
 # Find similar passages
-curl -X POST "http://localhost:6333/collections/conversation_embeddings/points/search" \
+curl -X POST "http://localhost:6333/collections/ghostforge_memories/points/search" \
   -H "api-key: your-api-key" \
   -H "Content-Type: application/json" \
   -d '{
-    "vector": [0.1, 0.2, ..., 1.5],
+    "vector": [0.1, 0.2, ..., 0.3],
     "limit": 10,
     "with_payload": true
   }'
@@ -139,11 +122,11 @@ curl -X POST "http://localhost:6333/collections/conversation_embeddings/points/s
 ### Filtered Search
 ```bash
 # Search with metadata filter
-curl -X POST "http://localhost:6333/collections/agent_memory/points/search" \
+curl -X POST "http://localhost:6333/collections/ghostforge_memories/points/search" \
   -H "api-key: your-api-key" \
   -H "Content-Type: application/json" \
   -d '{
-    "vector": [0.1, 0.2, ..., 1.5],
+    "vector": [0.1, 0.2, ..., 0.3],
     "filter": {
       "must": [
         {
@@ -162,19 +145,19 @@ curl -X POST "http://localhost:6333/collections/agent_memory/points/search" \
 
 ### Health Check
 ```bash
-curl http://localhost:6333/health
+curl http://localhost:6333/healthz
 ```
 
 ### Collection Info
 ```bash
 curl -H "api-key: your-api-key" \
-  http://localhost:6333/collections/conversation_embeddings
+  http://localhost:6333/collections/ghostforge_memories
 ```
 
 ### Vector Count
 ```bash
 curl -H "api-key: your-api-key" \
-  http://localhost:6333/collections/conversation_embeddings/points/count
+  http://localhost:6333/collections/ghostforge_memories/points/count
 ```
 
 ### Performance Metrics
@@ -188,13 +171,13 @@ curl -H "api-key: your-api-key" \
 ### Create Snapshot
 ```bash
 curl -X POST -H "api-key: your-api-key" \
-  http://localhost:6333/collections/conversation_embeddings/snapshots
+  http://localhost:6333/collections/ghostforge_memories/snapshots
 ```
 
 ### Download Snapshot
 ```bash
 curl -H "api-key: your-api-key" \
-  http://localhost:6333/collections/conversation_embeddings/snapshots/snapshot-name \
+  http://localhost:6333/collections/ghostforge_memories/snapshots/snapshot-name \
   --output snapshot.tar.gz
 ```
 
@@ -202,7 +185,7 @@ curl -H "api-key: your-api-key" \
 ```bash
 curl -X POST -H "api-key: your-api-key" \
   -F "snapshot=@snapshot.tar.gz" \
-  http://localhost:6333/collections/conversation_embeddings/recover
+  http://localhost:6333/collections/ghostforge_memories/recover
 ```
 
 ## HNSW Indexing
@@ -238,7 +221,7 @@ Keep indexed fields minimal to reduce memory usage:
 For large-scale deployments:
 ```yaml
 vectors:
-  size: 1536
+  size: 384
   distance: "Cosine"
   # quantization:
   #   scalar:
@@ -268,7 +251,7 @@ curl -H "api-key: your-api-key" \
 ### Connection Issues
 ```bash
 # Verify Qdrant is running
-curl http://localhost:6333/health
+curl http://localhost:6333/healthz
 
 # Check API key
 curl -H "api-key: wrong-key" \

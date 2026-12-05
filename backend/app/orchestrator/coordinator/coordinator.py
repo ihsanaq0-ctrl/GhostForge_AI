@@ -116,7 +116,13 @@ class OrchestrationCoordinator:
                     "decision_id": str(plan.decision_id),
                 },
             )
-            result = await self.execution_engine.execute_plan(plan, task.task_id)
+            task_user_id = int(task.context.get("user_id") or 0) if isinstance(task.context, dict) else 0
+            result = await self.execution_engine.execute_plan(
+                plan,
+                task.task_id,
+                organization_id=int(task.organization_id or 0),
+                user_id=task_user_id,
+            )
 
             # Update trace chain links
             result.confidence_score = plan.confidence
@@ -185,6 +191,7 @@ class OrchestrationCoordinator:
                     *result.recommendations,
                 ],
             )
+            org_scope = str(task.organization_id) if task.organization_id is not None else None
             investigation = await self.memory_manager.store_investigation(
                 title=f"{task.task_type.value}: {task.title}",
                 content=investigation_content,
@@ -192,6 +199,7 @@ class OrchestrationCoordinator:
                 source_decision_id=str(result.decision_id),
                 confidence=result.confidence_score,
                 importance_score=0.6,
+                organization_id=org_scope,
             )
 
             if investigation:
@@ -221,6 +229,7 @@ class OrchestrationCoordinator:
                     confidence=result.confidence_score,
                     source_decision_id=str(result.decision_id),
                     importance_score=0.7,
+                    organization_id=org_scope,
                 )
 
                 if decision:
@@ -249,6 +258,7 @@ class OrchestrationCoordinator:
                     confidence=result.confidence_score,
                     source_decision_id=str(result.decision_id),
                     success_rate=result.confidence_score,
+                    organization_id=org_scope,
                 )
 
                 if skill:
@@ -275,6 +285,7 @@ class OrchestrationCoordinator:
                         error_message=result.error_message,
                         findings_summary=result.summary,
                         recommendation_count=len(result.recommendations),
+                        organization_id=task.organization_id,
                     )
                     logger.info(
                         "Experience recorded for outcome learning",

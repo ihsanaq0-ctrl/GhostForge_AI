@@ -32,7 +32,7 @@ export default function IOCsPage() {
     try {
       const [iocs, iocStats] = await Promise.all([
         api.get<IOCPaginatedResponse>(`/api/v1/iocs?limit=20&page=${page}${typeFilter ? `&type=${typeFilter}` : ''}`),
-        api.get<IOCStatsResponse>('/api/v1/iocs/stats/overview'),
+        api.get<IOCStatsResponse>('/api/v1/iocs/summary'),
       ]);
       setData(iocs);
       setStats(iocStats);
@@ -49,8 +49,19 @@ export default function IOCsPage() {
     try {
       const detail = await api.get<IOCDetailResponse>(`/api/v1/iocs/${id}`);
       setSelected(detail);
-    } catch { /* ignore */ }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : `Failed to load IOC #${id}`);
+    }
   };
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelected(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selected]);
 
   return (
     <div className="container py-8 space-y-6">
@@ -62,7 +73,7 @@ export default function IOCsPage() {
         <Button onClick={() => { setSelected(null); setTypeFilter(''); setPage(1); }} variant="outline">Refresh</Button>
       </div>
 
-      {loading && (
+      {loading ? (
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-4">
             {Array.from({length: 4}).map((_, i) => (
@@ -73,30 +84,26 @@ export default function IOCsPage() {
             <div key={i} className="h-16 animate-pulse rounded-lg bg-cyberdark-100" />
           ))}
         </div>
-      )}
+      ) : (
+        <>
+          {stats && (
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => { setTypeFilter(''); setPage(1); }}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${!typeFilter ? 'bg-ghostforge-100 text-ghostforge-700' : 'bg-cyberdark-100 text-cyberdark-600 hover:bg-cyberdark-200'}`}>
+                All ({stats.total})
+              </button>
+              {Object.entries(stats.by_type).map(([t, count]) => (
+                <button key={t} onClick={() => { setTypeFilter(t); setPage(1); }}
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${typeFilter === t ? 'bg-ghostforge-100 text-ghostforge-700' : 'bg-cyberdark-100 text-cyberdark-600 hover:bg-cyberdark-200'}`}>
+                  {t} ({count})
+                </button>
+              ))}
+            </div>
+          )}
 
-      {stats && (
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => { setTypeFilter(''); setPage(1); }}
-            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${!typeFilter ? 'bg-ghostforge-100 text-ghostforge-700' : 'bg-cyberdark-100 text-cyberdark-600 hover:bg-cyberdark-200'}`}>
-            All ({stats.total})
-          </button>
-          {Object.entries(stats.by_type).map(([t, count]) => (
-            <button key={t} onClick={() => { setTypeFilter(t); setPage(1); }}
-              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${typeFilter === t ? 'bg-ghostforge-100 text-ghostforge-700' : 'bg-cyberdark-100 text-cyberdark-600 hover:bg-cyberdark-200'}`}>
-              {t} ({count})
-            </button>
-          ))}
-        </div>
-      )}
+          {error && <div className="rounded-lg bg-cybered-50 p-4 text-sm text-cybered-700">{error}</div>}
 
-      {error && <div className="rounded-lg bg-cybered-50 p-4 text-sm text-cybered-700">{error}</div>}
-
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-ghostforge-200 border-t-ghostforge-600" />
-        </div>
-      ) : data && data.iocs.length > 0 ? (
+          {data && data.iocs.length > 0 ? (
         <>
           <Card>
             <CardContent className="p-0">
@@ -155,15 +162,23 @@ export default function IOCsPage() {
             <p className="text-sm mt-1">Ingest threat intelligence via the API</p>
           </CardContent>
         </Card>
+          )}
+        </>
       )}
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex justify-end">
+        <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="IOC detail">
           <div className="bg-black/30 flex-1" onClick={() => setSelected(null)} />
-          <div className="w-full max-w-lg bg-white shadow-xl overflow-y-auto">
-            <div className="border-b border-cyberdark-200 px-6 py-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-cyberdark-900">IOC Detail</h2>
-              <button onClick={() => setSelected(null)} className="text-cyberdark-400 hover:text-cyberdark-600">&times;</button>
+          <div className="w-full max-w-lg bg-white dark:bg-dark-card shadow-xl overflow-y-auto">
+            <div className="border-b border-cyberdark-200 dark:border-dark-muted px-6 py-4 flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-cyberdark-900 dark:text-dark-primary">IOC Detail</h2>
+              <button
+                onClick={() => setSelected(null)}
+                aria-label="Close IOC detail"
+                className="text-cyberdark-400 hover:text-cyberdark-600 text-xl leading-none px-1"
+              >
+                &times;
+              </button>
             </div>
             <div className="p-6 space-y-4">
               <div className="flex gap-2 flex-wrap">

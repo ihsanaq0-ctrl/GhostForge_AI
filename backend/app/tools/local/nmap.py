@@ -3,6 +3,7 @@
 # Local network scanner using Nmap. Runs the nmap binary as a subprocess.
 # Actions: quick_scan, full_scan, os_detection, vuln_scan
 
+import re
 import xml.etree.ElementTree as ET
 from typing import Any, ClassVar, Dict, List
 
@@ -41,9 +42,17 @@ class NmapTool(LocalTool):
 
         cmd = [self._executable_path, "-oX", "-"]  # XML output to stdout
 
+        # Extract optional port parameter (e.g. "22", "80,443", "1-1000")
+        user_ports = str(params.get("ports", "")).strip()
+        if user_ports:
+            if user_ports.startswith("-") or not re.match(r"^[0-9,\-]+$", user_ports):
+                raise ValueError(f"Invalid port specification: {user_ports}")
+
         if action == "quick_scan":
-            ports = params.get("ports", "top-1000")
-            cmd.extend(["--top-ports", "1000", "-sV", "-T4"])
+            if user_ports:
+                cmd.extend(["-p", user_ports, "-sV", "-T4"])
+            else:
+                cmd.extend(["--top-ports", "1000", "-sV", "-T4"])
         elif action == "full_scan":
             cmd.extend(["-p-", "-sV", "-sC", "-T4"])
         elif action == "os_detection":

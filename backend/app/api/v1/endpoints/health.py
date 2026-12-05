@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict
 
 import httpx
@@ -91,7 +91,7 @@ async def check_qdrant() -> ServiceStatusSchema:
         from app.core.config import settings
 
         async with httpx.AsyncClient(timeout=HEALTH_CHECK_TIMEOUT) as client:
-            resp = await client.get(f"{settings.QDRANT_URL}/health")
+            resp = await client.get(f"{settings.QDRANT_URL}/healthz")
             resp.raise_for_status()
         logger.debug("✓ Qdrant health check passed")
         return ServiceStatusSchema(
@@ -160,7 +160,7 @@ async def health_check() -> HealthCheckResponseSchema:
         return HealthCheckResponseSchema(
             status=overall_status.value,
             version="1.0.0",
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             services={
                 "database": database_status,
                 "redis": redis_status,
@@ -173,7 +173,7 @@ async def health_check() -> HealthCheckResponseSchema:
         return HealthCheckResponseSchema(
             status=ServiceStatus.UNHEALTHY.value,
             version="1.0.0",
-            timestamp=datetime.utcnow().isoformat(),
+            timestamp=datetime.now(timezone.utc).isoformat(),
             services={},
         )
 
@@ -188,7 +188,7 @@ async def liveness() -> Dict[str, Any]:
     Returns:
         Simple status response
     """
-    return {"status": "alive", "timestamp": datetime.utcnow().isoformat()}
+    return {"status": "alive", "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
 @router.get("/readiness")
@@ -204,4 +204,4 @@ async def readiness() -> Dict[str, Any]:
     health_response = await health_check()
     if health_response.status != ServiceStatus.HEALTHY:
         raise HTTPException(status_code=503, detail="Service not ready")
-    return {"status": "ready", "timestamp": datetime.utcnow().isoformat()}
+    return {"status": "ready", "timestamp": datetime.now(timezone.utc).isoformat()}

@@ -11,7 +11,6 @@ class CaseCreateRequest(BaseModel):
     title: str = Field(..., description="Case title", min_length=1, max_length=500)
     description: Optional[str] = Field(None, description="Case description")
     severity: str = Field(default="medium", description="Severity: critical, high, medium, low")
-    organization_id: Optional[int] = Field(None, description="Organization ID")
     mitre_tactics: Optional[List[str]] = Field(None, description="MITRE ATT&CK tactics")
     mitre_techniques: Optional[List[str]] = Field(None, description="MITRE ATT&CK techniques")
 

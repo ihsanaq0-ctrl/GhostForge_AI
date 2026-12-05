@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
@@ -20,7 +20,7 @@ logger = logging.getLogger("ghostforge.orchestrator.manager")
 
 
 class Orchestrator:
-    """Main orchestrator singleton — central brain of GhostForge.
+    """Main orchestrator singleton â€” central brain of GhostForge.
 
     Thread-safe singleton that manages all task orchestration:
     - Task intake (submit_task)
@@ -60,8 +60,9 @@ class Orchestrator:
             graph_integration=graph_integration,
         )
 
-        # Task tracking — bounded to prevent OOM
+        # Task tracking â€” bounded to prevent OOM
         self._MAX_TRACKED: int = 10_000
+        self.RESULTS_TTL_SECONDS: int = 3600  # 1 hour
         self._tasks: "OrderedDict[UUID, OrchestrationTask]" = OrderedDict()
         self._results: "OrderedDict[UUID, OrchestrationResult]" = OrderedDict()
         self._cancelled: set = set()
@@ -86,11 +87,30 @@ class Orchestrator:
 
     def _evict_oldest(self) -> None:
         """Evict oldest completed/cancelled tasks when over the limit."""
+        # First evict by count
         while len(self._tasks) > self._MAX_TRACKED:
             task_id, _ = self._tasks.popitem(last=False)
             self._results.pop(task_id, None)
             self._cancelled.discard(task_id)
             self._running_tasks.pop(task_id, None)
+
+        # Then evict by age (TTL)
+        expired_ids = []
+        now = datetime.now(timezone.utc)
+        for task_id, result in list(self._results.items()):
+            if result.completed_at:
+                # Normalize both to naive datetimes for safe subtraction
+                completed = result.completed_at.replace(tzinfo=None) if result.completed_at.tzinfo is not None else result.completed_at
+                age = (now.replace(tzinfo=None) - completed).total_seconds()
+                if age > self.RESULTS_TTL_SECONDS:
+                    expired_ids.append(task_id)
+
+        for task_id in expired_ids:
+            self._results.pop(task_id, None)
+            logger.debug(
+                "Evicted stale result (TTL expired)",
+                extra={"task_id": str(task_id)},
+            )
 
     @classmethod
     async def get_instance(
@@ -129,7 +149,7 @@ class Orchestrator:
     async def submit_task(
         self, task: OrchestrationTask
     ) -> OrchestrationResult:
-        """Submit a task for orchestration — runs in a background asyncio task.
+        """Submit a task for orchestration â€” runs in a background asyncio task.
 
         The task executes in the background immediately. Use get_task / get_task_result
         to track progress. Use cancel_task to cancel a running task.
@@ -147,7 +167,11 @@ class Orchestrator:
 
         # Check if already cancelled before starting
         if task.task_id in self._cancelled:
-            return self._build_cancelled_result(task)
+            cancelled = self._build_cancelled_result(task)
+            async with self._lock:
+                self._results[task.task_id] = cancelled
+                self._stats["active_tasks"] = max(0, self._stats["active_tasks"] - 1)
+            return cancelled
 
         logger.info(
             "Task submitted",
@@ -234,6 +258,34 @@ class Orchestrator:
         """
         return self._tasks.get(task_id)
 
+    async def list_tasks(
+        self,
+        organization_id: Optional[int] = None,
+        status: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[List[OrchestrationTask], int]:
+        """List orchestration tasks, newest first, optionally scoped by org and status."""
+        async with self._lock:
+            tasks = list(reversed(list(self._tasks.values())))
+            filtered: List[OrchestrationTask] = []
+            for task in tasks:
+                if organization_id is not None:
+                    task_org = getattr(task, "organization_id", None)
+                    if task_org is None or int(task_org) != int(organization_id):
+                        continue
+                if status:
+                    t_status = (
+                        task.status.value
+                        if hasattr(task.status, "value")
+                        else str(task.status)
+                    )
+                    if t_status != status:
+                        continue
+                filtered.append(task)
+            total = len(filtered)
+            return filtered[offset : offset + limit], total
+
     async def get_task_result(
         self, task_id: UUID
     ) -> Optional[OrchestrationResult]:
@@ -248,7 +300,7 @@ class Orchestrator:
         return self._results.get(task_id)
 
     async def cancel_task(self, task_id: UUID) -> bool:
-        """Cancel a running task — actually interrupts execution.
+        """Cancel a running task â€” actually interrupts execution.
 
         Args:
             task_id: Task ID to cancel
@@ -273,9 +325,8 @@ class Orchestrator:
 
             self._cancelled.add(task_id)
             self._stats["cancelled_tasks"] += 1
-            self._stats["active_tasks"] -= 1
 
-            # Cancel the running asyncio task if it exists
+            # Cancel the running asyncio task if it exists (its _run handler decrements active_tasks)
             bg_task = self._running_tasks.get(task_id)
             if bg_task and not bg_task.done():
                 bg_task.cancel()
@@ -284,6 +335,7 @@ class Orchestrator:
                     extra={"task_id": str(task_id)},
                 )
             else:
+                self._stats["active_tasks"] = max(0, self._stats["active_tasks"] - 1)
                 logger.info(
                     "Task marked as cancelled (no running task to interrupt)",
                     extra={"task_id": str(task_id)},
@@ -296,20 +348,43 @@ class Orchestrator:
 
         return True
 
-    async def get_stats(self) -> Dict:
-        """Get orchestrator statistics.
-
-        Returns:
-            Dictionary with statistics
-        """
+    async def get_stats(self, organization_id: Optional[int] = None) -> Dict:
+        """Get orchestrator statistics, optionally scoped to one organization."""
         async with self._lock:
+            if organization_id is None:
+                return {
+                    **self._stats,
+                    "pending_tasks": len(
+                        set(self._tasks.keys())
+                        - set(self._results.keys())
+                        - self._cancelled
+                    ),
+                }
+
+            org_task_ids = {
+                tid for tid, t in self._tasks.items()
+                if getattr(t, "organization_id", None) is not None
+                and int(t.organization_id) == int(organization_id)
+            }
+            completed = sum(
+                1 for tid in org_task_ids
+                if tid in self._results and getattr(self._results[tid], "success", False)
+            )
+            failed = sum(
+                1 for tid in org_task_ids
+                if tid in self._results and not getattr(self._results[tid], "success", False)
+            )
+            cancelled = sum(1 for tid in org_task_ids if tid in self._cancelled)
+            pending = len(org_task_ids - set(self._results.keys()) - self._cancelled)
             return {
-                **self._stats,
-                "pending_tasks": len(
-                    set(self._tasks.keys())
-                    - set(self._results.keys())
-                    - self._cancelled
+                "total_tasks": len(org_task_ids),
+                "completed_tasks": completed,
+                "failed_tasks": failed,
+                "cancelled_tasks": cancelled,
+                "active_tasks": len(
+                    (org_task_ids & set(self._running_tasks.keys())) - set(self._results.keys())
                 ),
+                "pending_tasks": pending,
             }
 
     async def health_check(self) -> Dict:
@@ -322,7 +397,7 @@ class Orchestrator:
             stats = await self.get_stats()
             return {
                 "status": "healthy",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "statistics": stats,
             }
         except Exception as e:
@@ -332,6 +407,6 @@ class Orchestrator:
             )
             return {
                 "status": "unhealthy",
-                "timestamp": datetime.utcnow().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "error": str(e),
             }

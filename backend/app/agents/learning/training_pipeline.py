@@ -2,7 +2,7 @@
 
 import io
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from uuid import UUID
 
@@ -17,6 +17,38 @@ from app.agents.learning.schemas import Experience, PolicyUpdate
 from app.models.rl_experience import RlExperience as RlExperienceModel
 
 logger = logging.getLogger(__name__)
+
+
+def _state_to_tensor(state_vector: object, state_dim: int = 64) -> torch.Tensor:
+    """Convert dict/list/array state representation into a fixed-size float32 tensor."""
+    if isinstance(state_vector, dict):
+        ordered_keys = sorted(
+            state_vector.keys(),
+            key=lambda k: (0, int(k)) if str(k).isdigit() else (1, str(k)),
+        )
+        vals = [float(state_vector[k]) for k in ordered_keys]
+    elif isinstance(state_vector, torch.Tensor):
+        vals = state_vector.detach().cpu().tolist()
+    else:
+        vals = [float(v) for v in state_vector]  # type: ignore[union-attr]
+
+    if len(vals) < state_dim:
+        vals = vals + [0.0] * (state_dim - len(vals))
+    elif len(vals) > state_dim:
+        vals = vals[:state_dim]
+    return torch.tensor(vals, dtype=torch.float32)
+
+
+def _is_policy_violated(exp: object) -> bool:
+    explicit = getattr(exp, "policy_violated", None)
+    if isinstance(explicit, bool):
+        return explicit
+    outcome = getattr(exp, "outcome", None)
+    if outcome is not None:
+        outcome_flag = getattr(outcome, "policy_violated", None)
+        if isinstance(outcome_flag, bool):
+            return outcome_flag
+    return False
 
 
 class OfflineLearningPipeline:
@@ -92,14 +124,14 @@ class OfflineLearningPipeline:
 
             # 2. Filter policy violations
             safe_experiences = [
-                exp for exp in experiences if not exp.policy_violated
+                exp for exp in experiences if not _is_policy_violated(exp)
             ]
 
             violation_count = len(experiences) - len(safe_experiences)
             if violation_count > 0:
                 logger.warning(
                     f"Agent {agent_id}: detected {violation_count} policy violations",
-                    safe_ratio=len(safe_experiences) / len(experiences),
+                    extra={"safe_ratio": len(safe_experiences) / len(experiences)},
                 )
 
             if len(safe_experiences) < self.min_experiences * 0.5:
@@ -109,12 +141,7 @@ class OfflineLearningPipeline:
                 return None
 
             # 3. Prepare tensors for training
-            states = torch.stack(
-                [
-                    torch.tensor(exp.state_vector, dtype=torch.float32)
-                    for exp in safe_experiences
-                ]
-            )
+            states = torch.stack([_state_to_tensor(exp.state_vector) for exp in safe_experiences])
             actions = torch.tensor(
                 [exp.action_id for exp in safe_experiences], dtype=torch.long
             )
@@ -124,21 +151,23 @@ class OfflineLearningPipeline:
 
             # 4. Normalize rewards (baseline subtraction)
             reward_mean = rewards.mean()
-            reward_std = rewards.std() + 1e-8
+            reward_std = (rewards.std(unbiased=False) if rewards.numel() > 1 else torch.tensor(0.0)) + 1e-8
             normalized_rewards = (rewards - reward_mean) / reward_std
 
             logger.info(
                 f"Training with {len(safe_experiences)} experiences",
-                raw_reward_mean=float(reward_mean),
-                raw_reward_std=float(reward_std),
+                extra={
+                    "raw_reward_mean": float(reward_mean),
+                    "raw_reward_std": float(reward_std),
+                },
             )
 
             # 5. Create or load policy network from DB
             policy = PolicyNetwork(state_dim=64, action_dim=256)
-            if hasattr(agent_model, "policy_weights") and agent_model.policy_weights:
+            if hasattr(agent_model, "policy_weights") and isinstance(agent_model.policy_weights, (bytes, bytearray)):
                 try:
                     buffer = io.BytesIO(agent_model.policy_weights)
-                    state_dict = torch.load(buffer, map_location="cpu")
+                    state_dict = torch.load(buffer, map_location="cpu", weights_only=True)
                     policy.load_state_dict(state_dict, strict=False)
                     logger.info(f"Loaded existing policy (version {agent_model.policy_version})")
                 except Exception as e:
@@ -207,12 +236,12 @@ class OfflineLearningPipeline:
                 logger.error(f"Agent {agent_id} not found in database")
                 return None
 
-            old_version = agent.policy_version
+            old_version = agent.policy_version or 0
             buffer = io.BytesIO()
             torch.save(policy.state_dict(), buffer)
             agent.policy_weights = buffer.getvalue()
-            agent.policy_version += 1
-            agent.last_training_at = datetime.utcnow()
+            agent.policy_version = old_version + 1
+            agent.last_training_at = datetime.now(timezone.utc)
             await db_session.commit()
 
             # 9. Create audit log entry
@@ -228,11 +257,13 @@ class OfflineLearningPipeline:
 
             logger.info(
                 f"Agent {agent_id} policy updated",
-                old_version=old_version,
-                new_version=agent.policy_version,
-                experiences=len(safe_experiences),
-                mean_reward=float(reward_mean),
-                final_loss=final_loss,
+                extra={
+                    "old_version": old_version,
+                    "new_version": agent.policy_version,
+                    "experiences": len(safe_experiences),
+                    "mean_reward": float(reward_mean),
+                    "final_loss": final_loss,
+                },
             )
 
             return policy_update
@@ -255,7 +286,7 @@ class OfflineLearningPipeline:
         Returns:
             List of Experience records
         """
-        cutoff_date = datetime.utcnow() - timedelta(days=days)
+        cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
         result = await db_session.execute(
             select(RlExperienceModel).where(
@@ -265,16 +296,31 @@ class OfflineLearningPipeline:
         )
         rows = result.scalars().all()
 
+        from app.agents.learning.schemas import ActionTypeEnum, RLAction, RiskLevelEnum
+
         experiences = []
         for row in rows:
             state_vec = np.frombuffer(row.state_vector, dtype=np.float32).tolist()
+            try:
+                atype = ActionTypeEnum(row.action_type)
+            except ValueError:
+                atype = ActionTypeEnum.WAIT_FOR_DATA
+            try:
+                rlevel = RiskLevelEnum(row.action_risk_level or "low")
+            except ValueError:
+                rlevel = RiskLevelEnum.LOW
             experiences.append(
                 Experience(
                     agent_id=agent_id,
-                    experience_id=row.id,
+                    experience_id=UUID(int=row.id),
                     state_vector={str(i): v for i, v in enumerate(state_vec)},
                     action_id=row.action_id,
-                    action_taken=None,  # populated from RLAction schema if needed
+                    action_taken=RLAction(
+                        action_type=atype,
+                        risk_level=rlevel,
+                        rationale=row.action_rationale or "recorded experience",
+                        confidence=0.5,
+                    ),
                     reward=row.reward,
                     policy_version=row.policy_version,
                     training_included=row.training_included,
@@ -309,15 +355,14 @@ class OfflineLearningPipeline:
 
         with torch.no_grad():
             for exp in experiences[:sample_count]:
-                state = torch.tensor(exp.state_vector, dtype=torch.float32)
+                state = _state_to_tensor(exp.state_vector)
 
                 # Get action from policy
                 action_id, _ = policy.get_action(state.unsqueeze(0))
 
                 # Check if original action was a violation
-                if exp.policy_violated or exp.outcome.policy_violated:
+                if _is_policy_violated(exp):
                     # Policy should not select this action again
-                    # (Simplified check - in practice, would use safety filter)
                     violation_count += 1
 
         violation_rate = violation_count / sample_count if sample_count > 0 else 0.0
@@ -325,13 +370,13 @@ class OfflineLearningPipeline:
         if violation_rate > 0.1:  # > 10% violation rate = FAIL
             logger.warning(
                 f"Policy validation failed: {violation_rate:.1%} violation rate",
-                agent_id=agent_id,
+                extra={"agent_id": str(agent_id)},
             )
             return False
 
         logger.info(
             f"Policy validation passed: {violation_rate:.1%} violation rate",
-            agent_id=agent_id,
+            extra={"agent_id": str(agent_id)},
         )
         return True
 

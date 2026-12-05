@@ -35,6 +35,7 @@ class User(BaseModel):
     last_login_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)  # IPv6 support
     failed_login_attempts: Mapped[int] = mapped_column(default=0, nullable=False)
     locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    tokens_valid_after: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Password reset
     password_reset_token: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)

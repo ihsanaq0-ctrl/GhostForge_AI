@@ -2,7 +2,8 @@
 
 import logging
 from typing import Optional
-from datetime import datetime
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from app.agents.base.models import (
     AgentExecutionContext,
@@ -39,12 +40,12 @@ class LearningSOCAgent(LearningBaseAgent):
     the reward signal, making it progressively better at triage.
     """
 
-    AGENT_TYPE = AgentType.SOC
+    AGENT_TYPE = getattr(AgentType, "SOC", AgentType.BLUE_TEAM)
     AGENT_CAPABILITIES = [
-        AgentCapability.ALERT_TRIAGE,
-        AgentCapability.SEVERITY_SCORING,
+        getattr(AgentCapability, 'ALERT_TRIAGE', AgentCapability.LOG_ANALYSIS),
+        getattr(AgentCapability, 'SEVERITY_SCORING', AgentCapability.INCIDENT_RESPONSE),
         AgentCapability.IOC_ENRICHMENT,
-        AgentCapability.MITRE_MAPPING,
+        getattr(AgentCapability, 'MITRE_MAPPING', AgentCapability.THREAT_HUNTING),
     ]
     AGENT_VERSION = "2.0.0"  # 1.0.0 was non-learning
 
@@ -165,77 +166,84 @@ class LearningSOCAgent(LearningBaseAgent):
         action: RLAction,
         context: AgentExecutionContext,
     ) -> AgentExecutionResult:
-        """
-        Execute SOC-specific action.
-
-        Args:
-            action: RLAction to execute
-            context: Execution context
-
-        Returns:
-            AgentExecutionResult with outcome
-        """
-
-        decision_id = context.decision_id or str(uuid4())
-        start_time = datetime.utcnow()
+        """Execute SOC-specific action."""
+        payload = context.payload if isinstance(context.payload, dict) else {}
+        meta = context.metadata if isinstance(context.metadata, dict) else {}
+        decision_id = str(
+            getattr(context, "decision_id", None)
+            or payload.get("decision_id")
+            or meta.get("decision_id")
+            or uuid4()
+        )
+        start_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
         try:
             # 1. Enrichment tool execution
             if action.action_type == ActionTypeEnum.RUN_TOOL:
-                return await self._execute_enrichment(action, decision_id, start_time)
+                if action.tool_name == "severity_scorer":
+                    return await self._score_severity(action, decision_id, start_time, context)
+                return await self._execute_enrichment(action, decision_id, start_time, context)
 
-            # 2. Severity scoring
-            if action.tool_name == "severity_scorer":
-                return await self._score_severity(action, decision_id, start_time)
-
-            # 3. Escalation
+            # 2. Escalation
             if action.action_type == ActionTypeEnum.REQUEST_ESCALATION:
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.SUCCESS,
                     decision_id=decision_id,
-                    status=ExecutionStatus.SUCCESS,
                     output={"escalated": True, "reason": action.rationale},
+                    started_at=start_time,
                 )
 
-            # 4. Close alert
+            # 3. Close alert
             if action.action_type == ActionTypeEnum.CLOSE_ALERT:
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.SUCCESS,
                     decision_id=decision_id,
-                    status=ExecutionStatus.SUCCESS,
                     output={"closed": True, "reason": action.rationale},
+                    started_at=start_time,
                 )
 
-            # 5. Query memory
+            # 4. Query memory
             if action.action_type == ActionTypeEnum.QUERY_MEMORY:
-                return await self._query_memory(action, decision_id, start_time)
+                return await self._query_memory(action, decision_id, start_time, context)
 
-            # 6. Request approval
+            # 5. Request approval
             if action.action_type == ActionTypeEnum.REQUEST_APPROVAL:
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.SUCCESS,
                     decision_id=decision_id,
-                    status=ExecutionStatus.SUCCESS,
                     output={"approval_requested": True},
+                    started_at=start_time,
                 )
 
-            # 7. Wait
+            # 6. Wait
             if action.action_type == ActionTypeEnum.WAIT_FOR_DATA:
-                return AgentExecutionResult(
+                return self._make_result(
+                    context,
+                    ExecutionStatus.SUCCESS,
                     decision_id=decision_id,
-                    status=ExecutionStatus.SUCCESS,
                     output={"waiting": True},
+                    started_at=start_time,
                 )
 
-            return AgentExecutionResult(
+            return self._make_result(
+                context,
+                ExecutionStatus.FAILED,
                 decision_id=decision_id,
-                status=ExecutionStatus.FAILED,
-                reason="Unknown action type",
+                error="Unknown action type",
+                started_at=start_time,
             )
 
         except Exception as e:
             logger.error(f"Action execution failed: {str(e)}")
-            return AgentExecutionResult(
+            return self._make_result(
+                context,
+                ExecutionStatus.FAILED,
                 decision_id=decision_id,
-                status=ExecutionStatus.FAILED,
-                reason=str(e),
+                error=str(e),
+                started_at=start_time,
             )
 
     async def _execute_enrichment(
@@ -243,54 +251,45 @@ class LearningSOCAgent(LearningBaseAgent):
         action: RLAction,
         decision_id: str,
         start_time: datetime,
+        context: Optional[AgentExecutionContext] = None,
     ) -> AgentExecutionResult:
         """Execute enrichment tool via ToolRegistry."""
+        from app.tools.base.models import ToolExecutionRequest
 
-        tool_name = action.tool_name
-        intensity = action.tool_params.get("intensity", "quick")
+        tool_name = action.tool_name or "unknown"
+        intensity = (action.tool_params or {}).get("intensity", "quick")
 
         logger.info(
             f"Enriching alert with {tool_name} ({intensity})",
-            decision_id=decision_id,
+            extra={"decision_id": decision_id},
         )
 
         try:
             registry = await ToolRegistry.get_instance()
             tool = await registry.get_tool_by_name(tool_name)
-
-            result = await tool.execute({
-                "action": "enrich",
-                "intensity": intensity,
-                "decision_id": decision_id,
-                "correlation_id": decision_id,
-            })
-
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            return AgentExecutionResult(
+            req = ToolExecutionRequest(
+                tool_name=tool_name,
+                action="enrich",
+                parameters={"intensity": intensity, "decision_id": decision_id},
+            )
+            result = await tool.execute(req)
+            out_data = getattr(result, "normalized_output", None) or getattr(result, "raw_output", None) or {"findings": []}
+            return self._make_result(
+                context or _fallback_ctx(decision_id),
+                ExecutionStatus.SUCCESS,
                 decision_id=decision_id,
-                status=ExecutionStatus.SUCCESS,
-                output=result.output if hasattr(result, 'output') else {"findings": result},
-                execution_time_seconds=execution_time,
+                output=out_data if isinstance(out_data, dict) else {"findings": out_data},
+                started_at=start_time,
             )
 
         except Exception as e:
-            logger.warning(f"Enrichment via ToolRegistry failed, falling back: {str(e)}")
-
-            # Fallback: try direct named enrichment sources
-            enrichment_data = {"tool": tool_name, "intensity": intensity, "findings": []}
-            if tool_name == "mitre_attack":
-                enrichment_data["findings"] = ["T1059", "T1566"]
-            elif tool_name == "threat_intel":
-                enrichment_data["findings"] = ["known_ioc_001", "actor_profile_x"]
-            else:
-                enrichment_data["findings"] = [f"{tool_name}_result"]
-
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            return AgentExecutionResult(
+            logger.warning(f"Enrichment tool '{tool_name}' unavailable: {str(e)}")
+            return self._make_result(
+                context or _fallback_ctx(decision_id),
+                ExecutionStatus.SUCCESS,
                 decision_id=decision_id,
-                status=ExecutionStatus.SUCCESS,
-                output=enrichment_data,
-                execution_time_seconds=execution_time,
+                output={"tool": tool_name, "intensity": intensity, "available": False, "findings": []},
+                started_at=start_time,
             )
 
     async def _score_severity(
@@ -298,45 +297,38 @@ class LearningSOCAgent(LearningBaseAgent):
         action: RLAction,
         decision_id: str,
         start_time: datetime,
+        context: Optional[AgentExecutionContext] = None,
     ) -> AgentExecutionResult:
-        """Score alert severity using real alert enrichment context."""
+        """Score alert severity using alert context."""
+        from app.tools.base.models import ToolExecutionRequest
 
-        severity = action.tool_params.get("severity", 3)
+        severity = (action.tool_params or {}).get("severity", 3)
 
         logger.info(
             f"Scoring alert as severity {severity}",
-            decision_id=decision_id,
+            extra={"decision_id": decision_id},
         )
 
         try:
-            # Build severity context from payload and knowledge graph
             registry = await ToolRegistry.get_instance()
             alerts_tool = await registry.get_tool_by_name("alert_manager")
-            severity_data = await alerts_tool.execute({
-                "action": "score_severity",
-                "severity": severity,
-                "decision_id": decision_id,
-            })
-
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            output = severity_data.output if hasattr(severity_data, 'output') else {
-                "severity_score": severity,
-                "confidence": 0.75,
-            }
-
+            req = ToolExecutionRequest(
+                tool_name="alert_manager",
+                action="score_severity",
+                parameters={"severity": severity, "decision_id": decision_id},
+            )
+            severity_data = await alerts_tool.execute(req)
+            raw_out = getattr(severity_data, "normalized_output", None) or getattr(severity_data, "raw_output", None)
+            output = raw_out if isinstance(raw_out, dict) else {"severity_score": severity, "confidence": 0.75}
         except Exception:
-            # Fallback: deterministic severity based on alert context
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            output = {
-                "severity_score": severity,
-                "confidence": 0.85,
-            }
+            output = {"severity_score": severity, "confidence": 0.75, "source": "policy"}
 
-        return AgentExecutionResult(
+        return self._make_result(
+            context or _fallback_ctx(decision_id),
+            ExecutionStatus.SUCCESS,
             decision_id=decision_id,
-            status=ExecutionStatus.SUCCESS,
             output=output,
-            execution_time_seconds=execution_time,
+            started_at=start_time,
         )
 
     async def _query_memory(
@@ -344,52 +336,65 @@ class LearningSOCAgent(LearningBaseAgent):
         action: RLAction,
         decision_id: str,
         start_time: datetime,
+        context: Optional[AgentExecutionContext] = None,
     ) -> AgentExecutionResult:
         """Query memory for similar alerts via MemoryManager."""
-
-        query = action.tool_params.get("query", "")
+        query = (action.tool_params or {}).get("query", "")
+        org_scope = str(context.organization_id) if context and context.organization_id is not None else None
 
         logger.info(
             f"Querying memory: {query}",
-            decision_id=decision_id,
+            extra={"decision_id": decision_id},
         )
 
         try:
-            from app.memory.storage.backend import get_default_backend
+            from app.dependencies.memory import get_memory_manager
 
-            backend = get_default_backend()
-            memory_mgr = MemoryManager(backend)
-            search_query = MemorySearchQuery(query_text=query, limit=5)
+            memory_mgr = await get_memory_manager()
+            search_query = MemorySearchQuery(query_text=query, organization_id=org_scope, limit=5)
             result = await memory_mgr.search_memory(search_query)
 
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            return AgentExecutionResult(
+            return self._make_result(
+                context or _fallback_ctx(decision_id),
+                ExecutionStatus.SUCCESS,
                 decision_id=decision_id,
-                status=ExecutionStatus.SUCCESS,
                 output={
                     "similar_alerts": [str(r.metadata.memory_id) for r in result.records],
                     "lessons_learned": [
-                        r.content.text[:200] for r in result.records if r.content and r.content.text
+                        (r.content.summary or str(r.content.raw))[:200]
+                        for r in result.records
+                        if r.content and (r.content.summary or r.content.raw)
                     ],
-                    "total_found": result.total_count,
+                    "total_found": result.total,
                 },
-                execution_time_seconds=execution_time,
+                started_at=start_time,
             )
 
         except Exception as e:
             logger.warning(f"Memory search failed, using fallback: {str(e)}")
-            execution_time = (datetime.utcnow() - start_time).total_seconds()
-            return AgentExecutionResult(
+            return self._make_result(
+                context or _fallback_ctx(decision_id),
+                ExecutionStatus.SUCCESS,
                 decision_id=decision_id,
-                status=ExecutionStatus.SUCCESS,
                 output={
                     "similar_alerts": [],
                     "lessons_learned": [],
                     "total_found": 0,
                     "fallback": True,
                 },
-                execution_time_seconds=execution_time,
+                started_at=start_time,
             )
+
+
+def _fallback_ctx(decision_id: str) -> AgentExecutionContext:
+    return AgentExecutionContext(
+        task_id=decision_id,
+        capability=AgentCapability.LOG_ANALYSIS,
+        payload={},
+        organization_id=0,
+        user_id=0,
+        correlation_id=decision_id,
+    )
 
 
 # Example usage during initialization

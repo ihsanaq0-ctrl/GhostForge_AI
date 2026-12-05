@@ -3,8 +3,9 @@
 import logging
 import hashlib
 from datetime import datetime, timezone
+from typing import Optional, Union
 
-from fastapi import APIRouter, HTTPException, Request, status, Depends
+from fastapi import APIRouter, Body, HTTPException, Request, status, Depends
 from fastapi.security import HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,8 @@ from app.core.audit import create_audit_log
 
 from app.schemas.auth import (
     LoginRequest,
+    LogoutRequest,
+    MFAChallengeResponse,
     TokenPair,
     TokenResponse,
     RefreshTokenRequest,
@@ -68,48 +71,32 @@ async def register(
             detail=error,
         )
 
-    return UserResponse.from_orm(user)
+    return UserResponse.model_validate(user)
 
 
-@router.post("/login", response_model=TokenPair)
-@limiter.limit("10/minute")
-async def login(
+async def _record_login_audit(
+    db: AsyncSession,
     request: Request,
-    login_data: LoginRequest,
-    db: AsyncSession = Depends(get_db),
-) -> TokenPair:
-    """
-    Authenticate user and return JWT tokens.
-
-    Rate-limited: 10 login attempts per IP per minute.
-
-    Args:
-        request: FastAPI request (for rate limiter)
-        login_data: Login credentials
-        db: Database session
-
-    Returns:
-        JWT token pair
-    """
-    auth_service = AuthService(db)
-    token_pair, error = await auth_service.login_user(login_data)
-
-    if error:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=error,
-        )
-
-    # Audit log the login
+    token_pair: TokenPair,
+) -> None:
+    """Record a user_login AuditLog entry containing non-secret token JTIs."""
     try:
-        user_sub = jwt_manager.decode_token(token_pair.access_token)
-        user_id = int(user_sub.get("sub", 0)) if user_sub else None
+        access_payload = jwt_manager.decode_token(token_pair.access_token) or {}
+        refresh_payload = jwt_manager.decode_token(token_pair.refresh_token) or {}
+        user_id = int(access_payload.get("sub", 0)) if access_payload.get("sub") else None
+        org_id = access_payload.get("org_id")
+        jti_meta = (
+            f"access_jti={access_payload.get('jti', '')};"
+            f"refresh_jti={refresh_payload.get('jti', '')}"
+        )
         await create_audit_log(
             session=db,
             action="user_login",
             resource_type="User",
             resource_id=user_id,
             user_id=user_id,
+            organization_id=org_id,
+            new_value=jti_meta,
             ip_address=request.client.host if request.client else None,
             user_agent=request.headers.get("user-agent", "")[:500],
             status="success",
@@ -117,7 +104,32 @@ async def login(
     except Exception:
         pass  # Non-critical — audit failure doesn't block login
 
-    return token_pair
+
+@router.post("/login", response_model=Union[TokenPair, MFAChallengeResponse])
+@limiter.limit("10/minute")
+async def login(
+    request: Request,
+    login_data: LoginRequest,
+    db: AsyncSession = Depends(get_db),
+) -> Union[TokenPair, MFAChallengeResponse]:
+    """
+    Authenticate user and return JWT tokens (or an MFA challenge when MFA is enabled).
+
+    Rate-limited: 10 login attempts per IP per minute.
+    """
+    auth_service = AuthService(db)
+    auth_result, error = await auth_service.login_user(login_data)
+
+    if error or auth_result is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=error or "Invalid credentials",
+        )
+
+    if isinstance(auth_result, TokenPair):
+        await _record_login_audit(db, request, auth_result)
+
+    return auth_result
 
 
 @router.post("/refresh", response_model=TokenPair)
@@ -194,7 +206,7 @@ async def get_current_user_info(
                 detail="User not found",
             )
 
-        return CurrentUserResponse.from_orm(user)
+        return CurrentUserResponse.model_validate(user)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -205,21 +217,12 @@ async def get_current_user_info(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
     request: Request,
+    logout_data: Optional[LogoutRequest] = Body(None),
     current_user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """
-    Logout user and revoke their access token.
-
-    Blacklists the access token so it cannot be used again.
-
-    Args:
-        request: FastAPI request (to extract the Bearer token)
-        current_user: Current user from JWT
-        db: Database session
-
-    Returns:
-        204 No Content on success
+    Logout user and revoke their access token (and optional refresh token).
     """
     from app.repositories.token_blacklist import TokenBlacklistRepository
 
@@ -230,7 +233,6 @@ async def logout(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid Authorization header",
         )
-    raw_token = auth_header.removeprefix("Bearer ")
 
     sub = current_user.get("sub")
     if sub is None:
@@ -252,7 +254,7 @@ async def logout(
         # Convert exp timestamp to datetime object
         exp_datetime = datetime.fromtimestamp(exp, tz=timezone.utc)
 
-        # Blacklist the token by its JTI
+        # Blacklist the access token by its JTI
         blacklist_repo = TokenBlacklistRepository(db)
         await blacklist_repo.blacklist_token(
             jti=jti,
@@ -262,7 +264,25 @@ async def logout(
             expires_at=exp_datetime,
         )
 
-        logger.info(f"User {user_id} logged out successfully")
+        # Also revoke the companion refresh token when supplied
+        if logout_data and logout_data.refresh_token:
+            ref_payload = jwt_manager.decode_token(logout_data.refresh_token)
+            if (
+                ref_payload
+                and ref_payload.get("type") == "refresh"
+                and str(ref_payload.get("sub")) == str(user_id)
+                and ref_payload.get("jti")
+                and ref_payload.get("exp")
+            ):
+                await blacklist_repo.blacklist_token(
+                    jti=ref_payload["jti"],
+                    token_type="refresh",
+                    user_id=user_id,
+                    reason="logout",
+                    expires_at=datetime.fromtimestamp(ref_payload["exp"], tz=timezone.utc),
+                )
+
+        logger.info("User logged out successfully", extra={"user_id": user_id})
     except HTTPException:
         raise
     except Exception as e:
@@ -300,8 +320,8 @@ async def mfa_setup(
     mfa_service = MFAService(db)
     secret, uri = await mfa_service.generate_secret(user)
 
-    # Store the secret (don't enable yet — user must verify first)
-    user.mfa_secret = secret
+    # Encrypt TOTP secret at rest before persistence (user must still verify to enable)
+    user.mfa_secret = mfa_service.encrypt_secret(secret)
     db.add(user)
     await db.commit()
 
@@ -365,17 +385,93 @@ async def mfa_challenge(
     verify_data: MFAVerifyRequest,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Verify a TOTP code during login (before tokens are issued).
+    """Verify TOTP code during MFA login challenge.
 
-    The user must first complete a partial login to obtain a
-    'mfa_required' response with a temporary token, then send
-    the TOTP code here to complete authentication.
+    Supports either:
+    1) ``mfa_token`` (issued by ``POST /auth/login`` when ``mfa_enabled=True``) + ``code``
+    2) Legacy ``email`` + ``password`` + ``code`` flow.
     """
-    # This is a placeholder — the full MFA login flow requires
-    # a temporary-token mechanism (e.g., pre-auth JWT with short TTL).
-    # For now, clients should call /auth/me to check mfa_enabled,
-    # then use this endpoint if needed.
-    raise HTTPException(status_code=501, detail="MFA challenge endpoint not fully implemented")
+    from app.repositories import UserRepository
+    from app.repositories.token_blacklist import TokenBlacklistRepository
+    from app.services.auth import AuthService
+    from app.services.mfa import MFAService
+
+    mfa_service = MFAService(db)
+    user_repo = UserRepository(db)
+    auth_service = AuthService(db)
+
+    if verify_data.mfa_token:
+        payload = jwt_manager.decode_token(verify_data.mfa_token)
+        if not payload or payload.get("type") != "mfa_challenge":
+            raise HTTPException(status_code=401, detail="Invalid or expired MFA challenge token")
+        jti = payload.get("jti")
+        sub = payload.get("sub")
+        if not jti or not sub:
+            raise HTTPException(status_code=401, detail="Invalid MFA challenge token")
+
+        blacklist_repo = TokenBlacklistRepository(db)
+        if await blacklist_repo.is_token_blacklisted(jti):
+            raise HTTPException(status_code=401, detail="MFA challenge token already used")
+
+        user = await user_repo.get_active(int(sub))
+        if not user or not user.mfa_enabled:
+            raise HTTPException(status_code=400, detail="MFA not enabled for this account")
+        if user.locked_until is not None:
+            lock_until = user.locked_until
+            if lock_until.tzinfo is None:
+                lock_until = lock_until.replace(tzinfo=timezone.utc)
+            if lock_until > datetime.now(timezone.utc):
+                raise HTTPException(status_code=401, detail="User account is locked")
+
+        is_valid = await mfa_service.verify_code(user, verify_data.code)
+        if not is_valid:
+            raise HTTPException(status_code=401, detail="Invalid MFA code")
+
+        # Consume challenge token so it cannot be replayed
+        await blacklist_repo.blacklist_token(
+            jti=jti,
+            token_type="mfa_challenge",
+            user_id=user.id,
+            reason="mfa_consumed",
+            expires_at=datetime.fromtimestamp(payload["exp"], tz=timezone.utc),
+        )
+        token_pair = await auth_service.issue_tokens_for_user(user)
+        await _record_login_audit(db, request, token_pair)
+        return {
+            "access_token": token_pair.access_token,
+            "refresh_token": token_pair.refresh_token,
+            "token_type": token_pair.token_type,
+        }
+
+    # Verify TOTP code using the email + password fallback flow
+    if not verify_data.email:
+        raise HTTPException(status_code=400, detail="Email or mfa_token required for MFA challenge")
+
+    user = await user_repo.get_by_email(verify_data.email)
+    if not user or not user.mfa_enabled:
+        raise HTTPException(status_code=400, detail="MFA not enabled for this account")
+
+    is_valid = await mfa_service.verify_code(user, verify_data.code)
+    if not is_valid:
+        raise HTTPException(status_code=401, detail="Invalid MFA code")
+
+    # Issue tokens after successful MFA verification
+    if not verify_data.password:
+        raise HTTPException(status_code=400, detail="Password or mfa_token required to complete MFA challenge")
+
+    token_pair, error = await auth_service.login_user(
+        LoginRequest(email=user.email, password=verify_data.password),
+        skip_mfa=True,
+    )
+    if error or not isinstance(token_pair, TokenPair):
+        raise HTTPException(status_code=401, detail=error or "Authentication failed")
+
+    await _record_login_audit(db, request, token_pair)
+    return {
+        "access_token": token_pair.access_token,
+        "refresh_token": token_pair.refresh_token,
+        "token_type": token_pair.token_type,
+    }
 
 
 # ======================================================================
@@ -440,8 +536,11 @@ async def get_my_permissions(
     from app.core.rbac import RBACManager
     from app.models.organization import OrganizationMember
 
-    # Get user's org memberships
-    stmt = select(OrganizationMember).where(OrganizationMember.user_id == user_id)
+    # Get user's active org memberships
+    stmt = select(OrganizationMember).where(
+        OrganizationMember.user_id == user_id,
+        OrganizationMember.deleted_at.is_(None),
+    )
     result = await db.execute(stmt)
     memberships = result.scalars().all()
 
@@ -451,7 +550,7 @@ async def get_my_permissions(
         org_permissions.append({
             "organization_id": membership.organization_id,
             "organization_role": membership.role_id,
-            "permissions": [p.name for p in perms] if perms else [],
+            "permissions": sorted(perms) if perms else [],
         })
 
     is_superuser = current_user.get("is_superuser", False)

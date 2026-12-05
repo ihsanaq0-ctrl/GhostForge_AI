@@ -57,8 +57,8 @@ class IOC(BaseModel):
         String(50), nullable=False, index=True
     )
     ioc_hash: Mapped[str] = mapped_column(
-        String(64), nullable=False, index=True, unique=True
-    )  # SHA256(ioc_type:normalized_value) for dedup
+        String(64), nullable=False, index=True
+    )  # SHA256(ioc_type:normalized_value) for per-org dedup
 
     # Label and description
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -115,6 +115,11 @@ class IOC(BaseModel):
     asn_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     asn_name: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
 
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+
     # Relationships
     relationships: Mapped[List["IOCRelationship"]] = relationship(
         "IOCRelationship",
@@ -125,6 +130,7 @@ class IOC(BaseModel):
 
     # Indexes
     __table_args__ = (
+        Index("idx_ioc_org_hash", "organization_id", "ioc_hash", unique=True),
         Index("idx_ioc_type_value", "ioc_type", "ioc_value"),
         Index("idx_ioc_status_type", "status", "ioc_type"),
         Index("idx_ioc_severity_confidence", "severity", "confidence"),
@@ -210,6 +216,11 @@ class ThreatFeed(BaseModel):
     filter_types: Mapped[Optional[List[str]]] = mapped_column(
         JSON, nullable=True, default=None
     )  # None = all types
+
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
 
     # Statistics
     total_ingested: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

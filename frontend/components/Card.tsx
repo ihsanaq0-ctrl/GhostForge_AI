@@ -7,11 +7,11 @@ interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 const Card = React.forwardRef<HTMLDivElement, CardProps>(
   ({ elevated = true, className, children, ...props }, ref) => {
     const baseStyles =
-      'rounded-xl bg-white text-cyberdark-900 overflow-hidden transition-all duration-200';
+      'rounded-xl bg-white dark:bg-dark-card text-cyberdark-900 dark:text-dark-primary overflow-hidden transition-all duration-200';
 
     const elevatedStyles = elevated
-      ? 'shadow-md hover:shadow-lg'
-      : 'border border-cyberdark-200';
+      ? 'shadow-md hover:shadow-lg dark:border dark:border-dark-muted'
+      : 'border border-cyberdark-200 dark:border-dark-muted';
 
     const combinedClassName = `${baseStyles} ${elevatedStyles} ${className || ''}`;
 
@@ -31,7 +31,7 @@ const CardHeader = React.forwardRef<HTMLDivElement, CardHeaderProps>(
   ({ className, children, ...props }, ref) => (
     <div
       ref={ref}
-      className={`border-b border-cyberdark-200 px-6 py-4 ${className || ''}`}
+      className={`border-b border-cyberdark-200 dark:border-dark-muted px-6 py-4 ${className || ''}`}
       {...props}
     >
       {children}
@@ -59,7 +59,7 @@ const CardFooter = React.forwardRef<HTMLDivElement, CardFooterProps>(
   ({ className, children, ...props }, ref) => (
     <div
       ref={ref}
-      className={`border-t border-cyberdark-200 px-6 py-4 ${className || ''}`}
+      className={`border-t border-cyberdark-200 dark:border-dark-muted px-6 py-4 ${className || ''}`}
       {...props}
     >
       {children}

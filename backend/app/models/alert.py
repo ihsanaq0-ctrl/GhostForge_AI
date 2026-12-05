@@ -74,6 +74,11 @@ class Alert(BaseModel):
     fp_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     fp_feedback: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
 
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+
     # Event timestamp from source
     event_timestamp: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
 
@@ -118,6 +123,11 @@ class AlertNote(BaseModel):
         default="investigation",
     )  # "investigation", "technical", "action"
 
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+
     # Relationships
     alert: Mapped["Alert"] = relationship("Alert", back_populates="notes")
 
@@ -146,6 +156,11 @@ class AlertMitreMapping(BaseModel):
 
     # Confidence in mapping
     confidence: Mapped[int] = mapped_column(Integer, default=50, nullable=False)  # 0-100
+
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
 
     # Relationships
     alert: Mapped["Alert"] = relationship("Alert", back_populates="mitre_mappings")

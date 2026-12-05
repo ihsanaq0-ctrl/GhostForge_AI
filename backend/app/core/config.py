@@ -1,10 +1,11 @@
 """Configuration management using Pydantic Settings."""
 
 import logging
-from typing import List
+import secrets
+from typing import List, Optional
 
 from pydantic import Field, model_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,13 @@ class Settings(BaseSettings):
         description="Maximum request body size in bytes",
     )
     CORS_ORIGINS: List[str] = Field(
-        default=["http://localhost", "http://localhost:3000", "http://127.0.0.1:3000"],
+        default=[
+            "http://localhost",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:3001",
+            "http://127.0.0.1:3001"
+        ],
         description="Allowed CORS origins",
     )
     ALLOWED_HOSTS: List[str] = Field(
@@ -105,8 +112,11 @@ class Settings(BaseSettings):
     OLLAMA_BASE_URL: str = Field(
         default="http://localhost:11434", description="Ollama server base URL"
     )
+    OLLAMA_MODEL: str = Field(
+        default="llama3.2:latest", description="Ollama model used for chat and intent classification"
+    )
     OLLAMA_ALLOW_AUTO_INSTALL: bool = Field(
-        default=True, description="Allow Ollama auto-install at startup. Disable in production."
+        default=False, description="Must explicitly opt-in for auto-install. Recommended: False in all environments, manually install models."
     )
 
     # Backend selection
@@ -118,6 +128,10 @@ class Settings(BaseSettings):
         default="inmemory",
         description="Experience store backend: 'inmemory' or 'postgresql'",
     )
+    QDRANT_API_KEY: Optional[str] = Field(
+        default=None,
+        description="Optional API key for Qdrant Cloud / secured Qdrant instance",
+    )
     QDRANT_ENABLED: bool = Field(
         default=True,
         description="Enable Qdrant vector storage for embeddings",
@@ -127,11 +141,34 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = Field(default="INFO", description="Logging level")
     LOG_DIR: str = Field(default="logs", description="Log file directory")
 
-    class Config:
-        """Pydantic config."""
+    # ── Operational security controls ──────────────────────────────────
+    # These were previously declared only in docker-compose but never read
+    # by Pydantic.  Now they are real validated settings.
+    TOOL_EXECUTION_MODE: str = Field(
+        default="disabled",
+        description=(
+            "How local tools execute: 'disabled' (no tool execution), "
+            "'docker' (containerized executor — Phase 4), "
+            "'local' (direct subprocess — NEVER in production)."
+        ),
+    )
+    HIGH_RISK_ACTIONS_REQUIRE_APPROVAL: bool = Field(
+        default=True,
+        description="Require human approval for high-risk actions (campaigns, C2, payloads).",
+    )
+    DEFAULT_TOOL_NETWORK_POLICY: str = Field(
+        default="deny_external",
+        description="Default egress policy for tool containers: 'deny_external' or 'allow_approved'.",
+    )
+    UNSAFE_FEATURES_ENABLED: bool = Field(
+        default=False,
+        description=(
+            "Master gate for red-team, C2, payload, and local-tool endpoints. "
+            "Must remain False until Phase 2 security controls are implemented."
+        ),
+    )
 
-        env_file = ".env"
-        case_sensitive = True
+    model_config = SettingsConfigDict(env_file=".env", case_sensitive=True)
 
     @model_validator(mode="after")
     def _validate_secret_key(self) -> "Settings":
@@ -151,13 +188,58 @@ class Settings(BaseSettings):
             )
             if is_dev:
                 logger.warning("⚠️  " + msg)
-                logger.warning("⚠️  Using a fallback key for local dev only. DO NOT deploy with this key.")
-                self.SECRET_KEY = "dev-local-insecure-key-do-not-use-in-production-12345"
+                logger.warning("⚠️  Generated random SECRET_KEY for local dev only. DO NOT deploy with this key.")
+                self.SECRET_KEY = secrets.token_urlsafe(32)
             else:
                 raise ValueError(
                     f"FATAL: SECRET_KEY is not securely configured.\n{msg}\n"
                     f"Refusing to start in '{self.ENVIRONMENT}' environment."
                 )
+
+        return self
+
+    @model_validator(mode="after")
+    def _validate_production_config(self) -> "Settings":
+        """Fail-closed: refuse to start in production/staging with insecure settings."""
+        is_prod = self.ENVIRONMENT in ("production", "staging")
+        if not is_prod:
+            return self
+
+        errors: list[str] = []
+
+        # Wildcard CORS is never acceptable in production
+        if "*" in self.CORS_ORIGINS:
+            errors.append(
+                "CORS_ORIGINS contains '*'. Production requires explicit origin allowlist."
+            )
+
+        # Local subprocess execution is never acceptable in production
+        if self.TOOL_EXECUTION_MODE == "local":
+            errors.append(
+                "TOOL_EXECUTION_MODE='local' is forbidden in production. "
+                "Use 'disabled' or 'docker'."
+            )
+
+        # Unsafe features gate must remain off until Phase 2 controls exist
+        if self.UNSAFE_FEATURES_ENABLED:
+            errors.append(
+                "UNSAFE_FEATURES_ENABLED=True is forbidden in production until "
+                "Phase 2 (RoE, approvals, durable state) is complete."
+            )
+
+        # Approval must be required in production
+        if not self.HIGH_RISK_ACTIONS_REQUIRE_APPROVAL:
+            errors.append(
+                "HIGH_RISK_ACTIONS_REQUIRE_APPROVAL must be True in production."
+            )
+
+        if errors:
+            detail = "\n  - ".join(errors)
+            raise ValueError(
+                f"FATAL: Insecure configuration in '{self.ENVIRONMENT}' environment:\n"
+                f"  - {detail}\n"
+                f"Fix these settings before starting."
+            )
 
         return self
 

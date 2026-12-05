@@ -15,6 +15,8 @@ from uuid import uuid4
 
 from app.tools.base.models import ToolMetadata
 from app.tools.base.types import ToolType, CredentialType
+from tenacity import retry, stop_after_attempt, wait_exponential
+
 from app.tools.integrations.base import BaseIntegrationTool, IntegrationAlert, IntegrationResult
 
 
@@ -35,7 +37,7 @@ class MISPTool(BaseIntegrationTool):
         """
         metadata = ToolMetadata(
             name="misp",
-            description="MISP Threat Intelligence integration — IOC lookup and event search",
+            description="MISP Threat Intelligence integration â€” IOC lookup and event search",
             version=self.TOOL_VERSION,
             tool_type=self.TOOL_TYPE,
             requires_credentials=True,
@@ -48,7 +50,7 @@ class MISPTool(BaseIntegrationTool):
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._config_ok = bool(base_url and api_key)
-        self._config_message = "MISP not configured — set MISP_BASE_URL and MISP_API_KEY"
+        self._config_message = "MISP not configured â€” set MISP_BASE_URL and MISP_API_KEY"
 
     async def initialize(self) -> None:
         """Validate configuration on startup."""
@@ -58,6 +60,7 @@ class MISPTool(BaseIntegrationTool):
                 extra={"base_url": self._base_url},
             )
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _fetch_impl(self, action: str, parameters: Dict[str, Any]) -> IntegrationResult:
         """Execute MISP API calls.
 
@@ -153,6 +156,7 @@ class MISPTool(BaseIntegrationTool):
             errors=[f"Unknown action: {action}"],
         )
 
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
     async def _health_check_impl(self) -> Dict[str, Any]:
         """Ping MISP server status.
 

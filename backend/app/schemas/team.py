@@ -1,9 +1,9 @@
 """Pydantic schemas for Team model."""
 
-from typing import Optional, List
+from typing import Optional
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TeamBase(BaseModel):
@@ -36,8 +36,7 @@ class TeamResponse(TeamBase):
     is_default: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TeamDetailResponse(TeamResponse):
@@ -55,8 +54,7 @@ class TeamMemberResponse(BaseModel):
     role: str
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class TeamMemberDetailResponse(TeamMemberResponse):

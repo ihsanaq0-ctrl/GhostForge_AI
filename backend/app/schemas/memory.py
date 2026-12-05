@@ -20,7 +20,6 @@ class MemoryStoreRequest(BaseModel):
     key_facts: List[str] = Field(default_factory=list, description="Bullet-point facts")
     raw_content: Dict[str, Any] = Field(default_factory=dict, description="Unstructured original content")
     structured_content: Dict[str, Any] = Field(default_factory=dict, description="Normalized queryable fields")
-    organization_id: Optional[str] = Field(None, description="Tenant scope")
 
 
 class MemorySearchRequest(BaseModel):
@@ -32,7 +31,6 @@ class MemorySearchRequest(BaseModel):
     tags: Optional[List[str]] = Field(None, description="Filter by tags")
     min_confidence: Optional[float] = Field(None, ge=0.0, le=1.0, description="Minimum confidence")
     min_importance: Optional[float] = Field(None, ge=0.0, le=1.0, description="Minimum importance score")
-    organization_id: Optional[str] = Field(None, description="Tenant scope")
     limit: int = Field(default=20, ge=1, le=100, description="Max results")
 
 

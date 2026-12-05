@@ -9,12 +9,34 @@ export function AuthGuard({ children }: { children: React.ReactNode }) {
   const [authorized, setAuthorized] = useState(false);
 
   useEffect(() => {
-    const token = api.getToken();
-    if (!token) {
-      router.replace('/login');
-    } else {
-      setAuthorized(true);
-    }
+    let cancelled = false;
+
+    const verifyAuth = async () => {
+      const token = api.getToken();
+      if (token && !api.isTokenExpired(token)) {
+        if (!cancelled) setAuthorized(true);
+        return;
+      }
+
+      if (api.getRefreshToken()) {
+        const refreshed = await api.refreshSession();
+        if (refreshed && !api.isTokenExpired(refreshed)) {
+          if (!cancelled) setAuthorized(true);
+          return;
+        }
+      }
+
+      api.setToken(null);
+      if (!cancelled) {
+        setAuthorized(false);
+        router.replace('/login');
+      }
+    };
+
+    void verifyAuth();
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   if (!authorized) {

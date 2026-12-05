@@ -1,8 +1,9 @@
 """Pydantic schemas for approval workflow."""
 
-from typing import Optional, List, Union
-from pydantic import BaseModel, Field, ConfigDict, field_validator
 from datetime import datetime
+from typing import List, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ApprovalRequestCreate(BaseModel):
@@ -15,6 +16,13 @@ class ApprovalRequestCreate(BaseModel):
     target_id: Optional[int] = Field(None, description="Target entity ID")
     context_data: Optional[dict] = Field(None, description="Additional context for reviewers")
     risk_justification: Optional[str] = Field(None, description="Risk justification")
+    # Phase 2 — scope-hash binding
+    tool_name: Optional[str] = Field(None, description="Tool being authorised")
+    tool_action: Optional[str] = Field(None, description="Action on that tool")
+    risk_level: Optional[str] = Field(None, description="Risk level (low/medium/high/critical)")
+    roe_id: Optional[int] = Field(None, description="RoE that covers this request")
+    target: Optional[str] = Field(None, description="Actual target (IP/CIDR/domain) for scope hash")
+    action_class: Optional[str] = Field(None, description="Action class for scope hash")
 
 
 class ApprovalVoteRequest(BaseModel):
@@ -63,6 +71,14 @@ class ApprovalDetailResponse(BaseModel):
     required_roles: List[str] = []
     approved_votes: int
     denied_votes: int
+    organization_id: Optional[int] = None
+    # Phase 2
+    scope_hash: Optional[str] = None
+    tool_name: Optional[str] = None
+    tool_action: Optional[str] = None
+    risk_level: Optional[str] = None
+    roe_id: Optional[int] = None
+    #
     expires_at: Optional[str] = None
     decided_at: Optional[str] = None
     decided_by: Optional[int] = None

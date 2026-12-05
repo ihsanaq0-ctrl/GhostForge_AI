@@ -8,7 +8,9 @@ metadata:
     app.kubernetes.io/part-of: ghostforge
     app.kubernetes.io/component: api
 spec:
-  replicas: 3
+  # Backend keeps in-memory state (AgentRegistry, Orchestrator, GraphStore, chat);
+  # keep single replica until those stores are externalized to Redis/PostgreSQL.
+  replicas: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -125,8 +127,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: ghostforge-backend
-  minReplicas: 3
-  maxReplicas: 10
+  minReplicas: 1
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:
@@ -166,7 +168,7 @@ metadata:
     app.kubernetes.io/name: ghostforge-backend
     app.kubernetes.io/part-of: ghostforge
 spec:
-  minAvailable: 2
+  minAvailable: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: ghostforge-backend

@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for the Memory Manager system."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -52,10 +52,10 @@ class MemoryMetadata(BaseModel):
         default=None, description="Last retrieval timestamp"
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None), description="Creation time"
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None), description="Creation time"
     )
     updated_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None), description="Update time"
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None), description="Update time"
     )
 
     @field_validator("tags", mode="before")

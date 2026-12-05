@@ -15,6 +15,8 @@ from app.orchestrator.schemas.orchestration import (
     OrchestratorHealthResponse,
     OrchestratorStatsResponse,
     SubmitTaskRequest,
+    TaskListItem,
+    TaskListResponse,
     TaskResultResponse,
     TaskStatusResponse,
 )
@@ -37,6 +39,8 @@ __all__ = [
     "OrchestrationCoordinator",
     # Schemas
     "SubmitTaskRequest",
+    "TaskListItem",
+    "TaskListResponse",
     "TaskStatusResponse",
     "TaskResultResponse",
     "OrchestratorStatsResponse",

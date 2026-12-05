@@ -18,29 +18,31 @@ const ThemeContext = createContext<ThemeContextValue>({
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('light');
-  const [mounted, setMounted] = useState(false);
+
+  const applyTheme = (t: Theme) => {
+    document.documentElement.classList.toggle('dark', t === 'dark');
+    document.documentElement.classList.toggle('light', t === 'light');
+  };
 
   useEffect(() => {
-    setMounted(true);
     const stored = localStorage.getItem('ghostforge_theme') as Theme | null;
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const initial = stored || (prefersDark ? 'dark' : 'light');
     setThemeState(initial);
-    document.documentElement.classList.toggle('dark', initial === 'dark');
+    applyTheme(initial);
   }, []);
 
   const setTheme = (t: Theme) => {
     setThemeState(t);
-    localStorage.setItem('ghostforge_theme', t);
-    document.documentElement.classList.toggle('dark', t === 'dark');
+    try {
+      localStorage.setItem('ghostforge_theme', t);
+    } catch {
+      // Ignore storage errors
+    }
+    applyTheme(t);
   };
 
   const toggle = () => setTheme(theme === 'light' ? 'dark' : 'light');
-
-  // Prevent flash of unstyled theme
-  if (!mounted) {
-    return <>{children}</>;
-  }
 
   return (
     <ThemeContext.Provider value={{ theme, toggle, setTheme }}>

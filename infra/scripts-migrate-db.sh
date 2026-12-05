@@ -57,78 +57,18 @@ EOF
 log_success "Migrations table ready"
 
 # ============================================================================
-# Apply Migrations (if migration directory exists)
+# Apply Canonical Alembic Schema Migrations
 # ============================================================================
-if [[ -d "$MIGRATION_DIR" ]]; then
-    log_info "Scanning for migrations in: $MIGRATION_DIR"
-    
-    # Get list of migration files
-    MIGRATION_FILES=$(find "$MIGRATION_DIR" -name "*.sql" -type f | sort)
-    
-    if [[ -z "$MIGRATION_FILES" ]]; then
-        log_info "No migration files found"
-    else
-        MIGRATION_COUNT=$(echo "$MIGRATION_FILES" | wc -l)
-        log_info "Found $MIGRATION_COUNT migration files"
-        
-        # Apply each migration
-        while IFS= read -r migration_file; do
-            MIGRATION_NAME=$(basename "$migration_file")
-            
-            # Check if migration already applied
-            ALREADY_RUN=$(psql -h localhost -U postgres postgres -t -c \
-                "SELECT COUNT(*) FROM ghostforge.migrations WHERE migration_name = '$MIGRATION_NAME';" 2>/dev/null || echo "0")
-            
-            if [[ "$ALREADY_RUN" -gt 0 ]]; then
-                log_info "Skipping (already applied): $MIGRATION_NAME"
-            else
-                log_info "Applying migration: $MIGRATION_NAME"
-                
-                START_TIME=$(date +%s%N)
-                
-                # Execute migration
-                if psql -h localhost -U postgres postgres < "$migration_file" > /dev/null 2>&1; then
-                    END_TIME=$(date +%s%N)
-                    EXEC_TIME=$(( (END_TIME - START_TIME) / 1000000 ))
-                    
-                    # Record migration
-                    psql -h localhost -U postgres postgres << EOF > /dev/null 2>&1
-INSERT INTO ghostforge.migrations (migration_name, execution_time_ms)
-VALUES ('$MIGRATION_NAME', $EXEC_TIME);
-EOF
-                    
-                    log_success "Applied: $MIGRATION_NAME (${EXEC_TIME}ms)"
-                else
-                    log_error "Failed to apply: $MIGRATION_NAME"
-                    exit 1
-                fi
-            fi
-        done <<< "$MIGRATION_FILES"
-    fi
-else
-    log_info "Migration directory not found: $MIGRATION_DIR"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -d "${REPO_ROOT}/backend" && -f "${REPO_ROOT}/backend/alembic.ini" ]]; then
+    log_info "Running Alembic migrations (alembic upgrade head)..."
+    (cd "${REPO_ROOT}/backend" && alembic upgrade head)
+    log_success "Alembic migrations applied"
 fi
 
-# ============================================================================
-# Run Initial Schema Setup
-# ============================================================================
-log_info "Running initial schema setup..."
-
-if [[ -f "database-postgres-init-db.sql" ]]; then
-    if psql -h localhost -U postgres postgres < database-postgres-init-db.sql > /dev/null 2>&1; then
-        log_success "Initial schema setup completed"
-    else
-        log_error "Initial schema setup failed"
-        exit 1
-    fi
-fi
-
-if [[ -f "database-postgres-schema-init.sql" ]]; then
-    if psql -h localhost -U postgres postgres < database-postgres-schema-init.sql > /dev/null 2>&1; then
-        log_success "Extended schema setup completed"
-    else
-        log_error "Extended schema setup failed"
-        exit 1
+if [[ -f "${REPO_ROOT}/infra/database-postgres-init-db.sql" ]]; then
+    if psql -h localhost -U "${POSTGRES_USER:-postgres}" "${POSTGRES_DB:-postgres}" < "${REPO_ROOT}/infra/database-postgres-init-db.sql" > /dev/null 2>&1; then
+        log_success "PostgreSQL extension bootstrap completed"
     fi
 fi
 

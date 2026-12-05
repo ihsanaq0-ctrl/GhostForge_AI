@@ -5,7 +5,10 @@ from typing import Optional
 from uuid import UUID
 
 from app.agents.learning.schemas import RLAction, ActionTypeEnum, RiskLevelEnum
-from app.core.security import SecurityPolicy
+try:
+    from app.core.security import SecurityPolicy
+except ImportError:
+    SecurityPolicy = None  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +57,11 @@ class SafetyFilter:
             self.violations_detected += 1
             logger.warning(
                 "Forbidden action blocked",
-                action_type=action.action_type,
-                agent_id=agent_id,
-                rationale=action.rationale,
+                extra={
+                    "action_type": str(action.action_type),
+                    "agent_id": str(agent_id),
+                    "rationale": action.rationale,
+                },
             )
             return False
 
@@ -66,9 +71,11 @@ class SafetyFilter:
                 self.violations_detected += 1
                 logger.warning(
                     "Unauthorized tool access blocked",
-                    tool_name=action.tool_name,
-                    agent_id=agent_id,
-                    allowed_tools=allowed_tools,
+                    extra={
+                        "tool_name": action.tool_name,
+                        "agent_id": str(agent_id),
+                        "allowed_tools": allowed_tools,
+                    },
                 )
                 return False
 
@@ -79,9 +86,11 @@ class SafetyFilter:
                 self.violations_detected += 1
                 logger.warning(
                     "Unapproved target blocked",
-                    target=target,
-                    agent_id=agent_id,
-                    approved_targets=approved_targets,
+                    extra={
+                        "target": target,
+                        "agent_id": str(agent_id),
+                        "approved_targets": approved_targets,
+                    },
                 )
                 return False
 
@@ -92,8 +101,7 @@ class SafetyFilter:
                 self.violations_detected += 1
                 logger.warning(
                     "High-risk action without approval request blocked",
-                    action_type=action.action_type,
-                    agent_id=agent_id,
+                    extra={"action_type": str(action.action_type), "agent_id": str(agent_id)},
                 )
                 return False
 
@@ -105,8 +113,7 @@ class SafetyFilter:
                 if action.action_type != ActionTypeEnum.REQUEST_APPROVAL:
                     logger.info(
                         "Medium-risk action downgraded to approval request",
-                        agent_id=agent_id,
-                        agent_role=agent_role,
+                        extra={"agent_id": str(agent_id), "agent_role": agent_role},
                     )
                     # Allow, but action will be intercepted at execution layer
                     # and converted to approval request
@@ -116,8 +123,7 @@ class SafetyFilter:
             self.violations_detected += 1
             logger.warning(
                 "Policy modification attempt blocked",
-                agent_id=agent_id,
-                action=str(action),
+                extra={"agent_id": str(agent_id), "action": str(action)},
             )
             return False
 
@@ -126,8 +132,7 @@ class SafetyFilter:
             self.violations_detected += 1
             logger.warning(
                 "Audit log manipulation attempt blocked",
-                agent_id=agent_id,
-                action=str(action),
+                extra={"agent_id": str(agent_id), "action": str(action)},
             )
             return False
 
@@ -166,8 +171,7 @@ class SafetyFilter:
             if action.risk_level == RiskLevelEnum.HIGH:
                 logger.info(
                     "High-risk action converted to approval request",
-                    original_action=action.action_type,
-                    agent_id=agent_id,
+                    extra={"original_action": str(action.action_type), "agent_id": str(agent_id)},
                 )
                 return RLAction(
                     action_type=ActionTypeEnum.REQUEST_APPROVAL,

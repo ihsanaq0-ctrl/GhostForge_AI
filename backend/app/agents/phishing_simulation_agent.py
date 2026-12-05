@@ -12,9 +12,10 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class PhishingSimulationAgent(BaseAgent):
             AgentExecutionResult with campaign results
         """
         self._mark_busy(str(context.task_id))
-        started_at = __import__("datetime").datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc)
 
         try:
             payload = context.payload or {}
@@ -103,30 +104,60 @@ class PhishingSimulationAgent(BaseAgent):
         landing_page = parameters.get("landing_page", "generic_login")
 
         campaign_id = str(uuid4())[:8]
+        gophish_output: Dict[str, Any] = {}
+        launched = False
 
         # Try Gophish tool via ToolRegistry
         try:
             registry = await ToolRegistry.get_instance()
             gophish = await registry.get_tool_by_name("gophish")
-            req = self._make_tool_request("gophish", "launch_campaign", {
+            req = self._make_tool_request("gophish", "create_campaign", {
                 "name": f"phish_{campaign_id}",
                 "targets": targets,
                 "template": template,
                 "landing_page": landing_page,
             })
             result = await gophish.execute(req)
-            gophish_output = result.normalized_output if hasattr(result, 'normalized_output') else {}
-            logger.info(f"Gophish campaign {campaign_id} launched via tool")
+            status_val = result.status.value if hasattr(result.status, "value") else str(result.status)
+            if status_val == "success":
+                gophish_output = result.normalized_output if isinstance(result.normalized_output, dict) else {}
+                launched = True
+                logger.info(f"Gophish campaign {campaign_id} launched via tool")
         except Exception as e:
             logger.debug(f"Gophish tool unavailable: {e}")
-            gophish_output = {}
+
+        campaign_record = {
+            "campaign_id": campaign_id,
+            "template": template,
+            "landing_page": landing_page,
+            "targets_count": len(targets),
+            "status": "launched" if launched else "unavailable",
+            "emails_sent": len(targets) if launched else 0,
+            "emails_opened": 0,
+            "links_clicked": 0,
+            "credentials_submitted": 0,
+        }
+        self._active_campaigns[campaign_id] = campaign_record
+
+        if not launched:
+            return {
+                "campaign_id": campaign_id,
+                "template": template,
+                "landing_page": landing_page,
+                "targets_count": len(targets),
+                "targets": targets[:10],
+                "status": "unavailable",
+                "gophish_result": {},
+                "summary": "Phishing campaign launch unavailable: Gophish integration is not configured or reachable.",
+                "confidence": 0.0,
+            }
 
         return {
             "campaign_id": campaign_id,
             "template": template,
             "landing_page": landing_page,
             "targets_count": len(targets),
-            "targets": targets[:10],  # First 10 for preview
+            "targets": targets[:10],
             "status": "launched",
             "gophish_result": gophish_output,
             "summary": f"Phishing campaign {campaign_id} launched with {len(targets)} target(s)",
@@ -134,61 +165,80 @@ class PhishingSimulationAgent(BaseAgent):
         }
 
     async def _track_campaign(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """Track a campaign's delivery and interaction stats.
-
-        Args:
-            parameters: campaign_id
-
-        Returns:
-            Campaign tracking stats
-        """
+        """Track a campaign's delivery and interaction stats."""
         campaign_id = parameters.get("campaign_id", "unknown")
+        stats: Dict[str, Any] = {}
+        from_gophish = False
 
         try:
             registry = await ToolRegistry.get_instance()
             gophish = await registry.get_tool_by_name("gophish")
             req = self._make_tool_request("gophish", "campaign_results", {"campaign_id": campaign_id})
             result = await gophish.execute(req)
-            stats = result.normalized_output if hasattr(result, 'normalized_output') else {}
+            status_val = result.status.value if hasattr(result.status, "value") else str(result.status)
+            if status_val == "success" and isinstance(result.normalized_output, dict):
+                stats = result.normalized_output
+                from_gophish = True
         except Exception:
-            stats = {}
+            pass
+
+        cached = self._active_campaigns.get(campaign_id, {})
+        sent = int(stats.get("sent", stats.get("emails_sent", cached.get("emails_sent", 0))))
+        opened = int(stats.get("opened", stats.get("emails_opened", cached.get("emails_opened", 0))))
+        clicked = int(stats.get("clicked", stats.get("links_clicked", cached.get("links_clicked", 0))))
+        submitted = int(stats.get("submitted", stats.get("credentials_submitted", cached.get("credentials_submitted", 0))))
 
         return {
             "campaign_id": campaign_id,
-            "emails_sent": stats.get("emails_sent", 0),
-            "emails_opened": stats.get("emails_opened", 0),
-            "links_clicked": stats.get("links_clicked", 0),
-            "credentials_submitted": stats.get("credentials_submitted", 0),
-            "open_rate": 0.0,
-            "click_rate": 0.0,
-            "summary": f"Campaign {campaign_id}: tracking results",
-            "confidence": 0.75,
+            "status": "tracked" if (from_gophish or campaign_id in self._active_campaigns) else "unavailable",
+            "emails_sent": sent,
+            "emails_opened": opened,
+            "links_clicked": clicked,
+            "credentials_submitted": submitted,
+            "open_rate": round(opened / sent, 4) if sent else 0.0,
+            "click_rate": round(clicked / sent, 4) if sent else 0.0,
+            "summary": (
+                f"Campaign {campaign_id}: {sent} sent, {opened} opened, {clicked} clicked"
+                if (from_gophish or campaign_id in self._active_campaigns)
+                else f"Campaign {campaign_id} tracking unavailable: Gophish integration not configured."
+            ),
+            "confidence": 0.85 if from_gophish else 0.0,
         }
 
     async def _generate_report(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """Generate awareness report from campaign data.
+        """Generate awareness report from tracked campaign data."""
+        campaign_ids = parameters.get("campaign_ids") or list(self._active_campaigns.keys())
+        tracked = [self._active_campaigns[cid] for cid in campaign_ids if cid in self._active_campaigns]
 
-        Args:
-            parameters: campaign_ids
+        if not tracked:
+            return {
+                "campaigns_analyzed": 0,
+                "total_targets": 0,
+                "overall_open_rate": 0.0,
+                "overall_click_rate": 0.0,
+                "credential_compromise_rate": 0.0,
+                "status": "unavailable",
+                "summary": "No campaign telemetry available — launch or sync Gophish campaigns first.",
+                "recommendations": [],
+            }
 
-        Returns:
-            Awareness report
-        """
-        campaign_ids = parameters.get("campaign_ids", [])
+        total_targets = sum(int(c.get("targets_count", 0)) for c in tracked)
+        total_sent = sum(int(c.get("emails_sent", 0)) for c in tracked)
+        total_opened = sum(int(c.get("emails_opened", 0)) for c in tracked)
+        total_clicked = sum(int(c.get("links_clicked", 0)) for c in tracked)
+        total_submitted = sum(int(c.get("credentials_submitted", 0)) for c in tracked)
 
         return {
-            "campaigns_analyzed": len(campaign_ids),
-            "total_targets": 100,
-            "overall_open_rate": 0.35,
-            "overall_click_rate": 0.12,
-            "credential_compromise_rate": 0.05,
-            "most_effective_template": "credential_harvesting",
-            "department_risk_scores": {},
-            "summary": "Phishing awareness report generated",
+            "campaigns_analyzed": len(tracked),
+            "total_targets": total_targets,
+            "overall_open_rate": round(total_opened / total_sent, 4) if total_sent else 0.0,
+            "overall_click_rate": round(total_clicked / total_sent, 4) if total_sent else 0.0,
+            "credential_compromise_rate": round(total_submitted / total_sent, 4) if total_sent else 0.0,
+            "status": "completed",
+            "summary": f"Phishing awareness report compiled across {len(tracked)} campaign(s).",
             "recommendations": [
-                "Increase training frequency for high-risk departments",
-                "Deploy MFA to mitigate credential harvesting risk",
-                "Run targeted simulation for executive team",
+                "Increase security awareness training for clickers" if total_clicked else "Maintain baseline phishing resilience",
+                "Enforce phishing-resistant MFA" if total_submitted else "Continue MFA enrollment verification",
             ],
         }
 
@@ -213,5 +263,5 @@ class PhishingSimulationAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="Phishing Simulation Agent ready",
-            checked_at=__import__("datetime").datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc),
         )

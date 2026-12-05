@@ -5,38 +5,12 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.models import Filter, HasIdCondition, PointStruct
+from qdrant_client.models import FieldCondition, Filter, HasIdCondition, MatchAny, MatchValue, PointStruct
 
 from app.rag.config import rag_config
 from app.rag.embeddings.models import EmbeddingMetadata
+from app.rag.schemas.rag import SearchCandidate
 from app.rag.vectorstore.collections import CollectionManager
-
-
-class SearchCandidate(dict):
-    """Intermediate object for ranking pipeline.
-    
-    Returned from semantic/structured search, used to hydrate MemoryRecords,
-    then passed to RAGRankingEngine for final scoring.
-    """
-    def __init__(
-        self,
-        memory_id: UUID,
-        semantic_score: float = 0.0,
-        source: str = "semantic",
-        **kwargs
-    ):
-        """Initialize candidate.
-        
-        Args:
-            memory_id: The memory this candidate represents.
-            semantic_score: Vector similarity score (0.0-1.0).
-            source: "semantic" | "structured" | "hybrid".
-        """
-        super().__init__(**kwargs)
-        self["memory_id"] = memory_id
-        self["semantic_score"] = semantic_score
-        self["source"] = source
-        self["final_score"] = None  # Set by RAGRankingEngine
 
 
 class QdrantBackend:
@@ -49,14 +23,15 @@ class QdrantBackend:
     - Clean separation of concerns
     """
 
-    def __init__(self, qdrant_url: Optional[str] = None) -> None:
-        """Initialize Qdrant backend.
-        
-        Args:
-            qdrant_url: Qdrant server URL. If None, uses config default.
-        """
+    def __init__(
+        self,
+        qdrant_url: Optional[str] = None,
+        api_key: Optional[str] = None,
+    ) -> None:
+        """Initialize Qdrant backend."""
         self._url = qdrant_url or rag_config.QDRANT_URL
-        self._client = AsyncQdrantClient(url=self._url)
+        self._api_key = api_key if api_key is not None else rag_config.QDRANT_API_KEY
+        self._client = AsyncQdrantClient(url=self._url, api_key=self._api_key)
         self._collection_manager = CollectionManager(self._client)
         self._logger = logging.getLogger("ghostforge.rag.vectorstore.qdrant")
 
@@ -85,11 +60,14 @@ class QdrantBackend:
             collection = rag_config.QDRANT_COLLECTION
             await self._collection_manager.ensure_collection(collection, dimension)
 
+            # Ensure memory_id string is preserved in payload for lossless lookup
+            point_payload = {**payload, "memory_id": str(memory_id)}
+
             # Create point
             point = PointStruct(
                 id=int(memory_id.int % (2**63 - 1)),  # Convert UUID to valid Qdrant ID
                 vector=embedding,
-                payload=payload,
+                payload=point_payload,
             )
 
             # Upsert (insert or update)
@@ -174,8 +152,35 @@ class QdrantBackend:
             # Build Qdrant filter from metadata filters if provided
             qdrant_filter = None
             if filters:
-                # This would be expanded for full filter support in Step 4+
-                pass
+                must_conditions = []
+                if filters.get("organization_id") is not None:
+                    must_conditions.append(
+                        FieldCondition(
+                            key="organization_id",
+                            match=MatchValue(value=str(filters["organization_id"])),
+                        )
+                    )
+                if filters.get("memory_types"):
+                    type_vals = [
+                        t.value if hasattr(t, "value") else str(t)
+                        for t in filters["memory_types"]
+                    ]
+                    must_conditions.append(
+                        FieldCondition(
+                            key="memory_type",
+                            match=MatchAny(any=type_vals),
+                        )
+                    )
+                if filters.get("tags"):
+                    for tag in filters["tags"]:
+                        must_conditions.append(
+                            FieldCondition(
+                                key="tags",
+                                match=MatchValue(value=str(tag)),
+                            )
+                        )
+                if must_conditions:
+                    qdrant_filter = Filter(must=must_conditions)
 
             # Search
             search_results = await self._client.search(
@@ -186,15 +191,18 @@ class QdrantBackend:
                 with_payload=True,
             )
 
-            # Convert to SearchCandidates
+            # Convert to SearchCandidates (recover full UUID from payload)
             candidates = []
             for result in search_results:
-                # Reconstruct memory_id from point ID
-                memory_id = UUID(int=result.id)  # Simplified; Step 4 would track mapping
+                raw_mid = (result.payload or {}).get("memory_id") if isinstance(result.payload, dict) else None
+                try:
+                    memory_id = UUID(str(raw_mid)) if raw_mid else UUID(int=int(result.id))
+                except (ValueError, TypeError):
+                    memory_id = UUID(int=int(result.id))
 
                 candidate = SearchCandidate(
                     memory_id=memory_id,
-                    semantic_score=result.score,  # Cosine similarity 0.0-1.0
+                    semantic_score=max(0.0, min(1.0, float(result.score))),
                     source="semantic",
                 )
                 candidates.append(candidate)

@@ -6,11 +6,10 @@ Provides request/response schemas for:
 - Aggregate analytics and learning stats
 """
 
-from datetime import datetime
-from typing import Any, Dict, List, Optional
-from uuid import UUID
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class FeedbackRequest(BaseModel):
@@ -37,7 +36,7 @@ class FeedbackResponse(BaseModel):
     previous_confidence: Optional[float] = None
     adjusted_confidence: Optional[float] = None
     message: str = "Feedback recorded successfully"
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class ExperienceItem(BaseModel):
@@ -57,8 +56,7 @@ class ExperienceItem(BaseModel):
     has_feedback: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ExperienceListResponse(BaseModel):

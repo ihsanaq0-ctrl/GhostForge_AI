@@ -18,6 +18,7 @@ from app.agents.base.agent import BaseAgent
 from app.agents.base.models import (
     AgentExecutionContext,
     AgentExecutionResult,
+    AgentHealthReport,
     AgentMetadata,
 )
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
@@ -219,18 +220,29 @@ class ChatOrchestratorAgent(BaseAgent):
             message = payload.get("message", "")
 
             if not message:
-                return self._response("I didn't receive a message. What would you like to do?")
+                return self._response(
+                    "I didn't receive a message. What would you like to do?",
+                    context=context,
+                )
 
-            # ── Check for pending confirmation ─────────────────────────
-            conversation_id = payload.get("conversation_id", "")
-            pending = self._pending_confirmations.pop(conversation_id, None)
+            # ── Check for pending confirmation (scoped to org + user + conversation) ─
+            conversation_id = str(payload.get("conversation_id", ""))
+            confirm_key = (context.organization_id, context.user_id, conversation_id)
+            pending = self._pending_confirmations.pop(confirm_key, None)
 
             if pending is not None:
                 stored_intent, stored_task_type, stored_params = pending
                 if _CONFIRMATION_PATTERN.match(message.strip()):
                     # User confirmed — execute the destructive action
                     self._logger.info(f"User confirmed destructive action: {stored_intent}")
-                    response = await self._handle_intent(stored_intent, stored_task_type, stored_params, payload)
+                    response = await self._handle_intent(
+                        stored_intent,
+                        stored_task_type,
+                        stored_params,
+                        payload,
+                        organization_id=context.organization_id,
+                        user_id=context.user_id,
+                    )
                     return self._build_result(
                         context=context,
                         status=ExecutionStatus.SUCCESS,
@@ -245,7 +257,7 @@ class ChatOrchestratorAgent(BaseAgent):
                     )
                 else:
                     # Unclear response — put the confirmation back and ask again
-                    self._pending_confirmations[conversation_id] = pending
+                    self._pending_confirmations[confirm_key] = pending
                     prompt = _CONFIRMATION_PROMPTS.get(stored_intent, "Are you sure?")
                     response = f"⚠️ **Confirmation required.**\n{prompt}\n\n*Reply with 'yes' to proceed or 'no' to cancel.*"
                     return self._build_result(
@@ -259,13 +271,13 @@ class ChatOrchestratorAgent(BaseAgent):
 
             self._logger.info(
                 "Chat intent classified",
-                extra={"intent": intent, "task_type": str(task_type) if task_type else None, "message": message[:80]},
+                extra={"intent": intent, "task_type": str(task_type) if task_type else None, "user_message": message[:80]},
             )
 
             # ── Destructive action confirmation gate ──────────────────
             if intent in _DESTRUCTIVE_INTENTS:
                 prompt = _CONFIRMATION_PROMPTS.get(intent, "Are you sure you want to proceed?")
-                self._pending_confirmations[conversation_id] = (intent, task_type, params)
+                self._pending_confirmations[confirm_key] = (intent, task_type, params)
                 response = f"⚠️ **Confirmation required.**\n{prompt}\n\n*Reply with 'yes' to proceed or 'no' to cancel.*"
                 return self._build_result(
                     context=context,
@@ -273,7 +285,14 @@ class ChatOrchestratorAgent(BaseAgent):
                     output={"response": response, "intent": "confirm", "message": message},
                 )
 
-            response = await self._handle_intent(intent, task_type, params, payload)
+            response = await self._handle_intent(
+                intent,
+                task_type,
+                params,
+                payload,
+                organization_id=context.organization_id,
+                user_id=context.user_id,
+            )
 
             # Phase 4: Proactive follow-up suggestion
             followup = await self._suggest_followup(intent, response, message)
@@ -313,6 +332,22 @@ class ChatOrchestratorAgent(BaseAgent):
             try:
                 classification = await self._llm.classify_intent(message)
                 if classification.intent != "unknown" and classification.confidence > 0.3:
+                    msg_lower = message.lower()
+                    # Guard against small-model overconfidence: platform commands
+                    # must mention their keywords, otherwise treat as conversation.
+                    _STATUS_WORDS = ("status", "health", "uptime", "platform", "system ok", "dashboard")
+                    _AGENTS_WORDS = ("agent", "tool", "registered", "capabilities")
+                    _MEMORY_WORDS = ("what do you know", "remember", "past findings", "previous results",
+                                     "what was found", "show findings", "search memory", "history of")
+                    if classification.intent == "status" and not any(w in msg_lower for w in _STATUS_WORDS):
+                        classification.intent = "general_chat"
+                    elif classification.intent == "list_agents" and not any(w in msg_lower for w in _AGENTS_WORDS):
+                        classification.intent = "general_chat"
+                    elif classification.intent == "query_memory" and not any(w in msg_lower for w in _MEMORY_WORDS):
+                        classification.intent = "general_chat"
+
+                    if classification.intent == "general_chat":
+                        return classification.intent, None, {"target": classification.target}
                     tt = None
                     if classification.task_type:
                         try:
@@ -336,8 +371,19 @@ class ChatOrchestratorAgent(BaseAgent):
         task_type: Optional[TaskType],
         params: Dict[str, Any],
         payload: Dict[str, Any],
+        organization_id: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> str:
         """Route an intent to its handler."""
+        if intent in ("general_chat", "unknown", "help") and self._llm:
+            # Prefer a real LLM reply for conversation, identity, jokes, etc.
+            # Only fall back to the static command sheet when no LLM exists.
+            reply = await self._handle_general_chat(params, payload)
+            if reply:
+                return reply
+            if intent == "help":
+                return _RESPONSE_HELP
+
         handler_map = {
             "status": self._handle_status,
             "list_agents": self._handle_list_agents,
@@ -349,26 +395,44 @@ class ChatOrchestratorAgent(BaseAgent):
 
         handler = handler_map.get(intent)
         if handler:
-            return await handler(params) if intent in ("query_memory", "list_findings") else (
-                await handler() if hasattr(handler, "__call__") else handler
-            )
+            # Lambdas in handler_map are plain sync callables returning str;
+            # bound async methods must be awaited. Handle both safely.
+            if intent in ("query_memory", "list_findings"):
+                return await handler(params, organization_id=organization_id)
+            result = handler()
+            if hasattr(result, "__await__"):
+                return await result
+            return result
 
         # Multi-step goal decomposition (LLM-powered)
         if intent == "secure_network":
-            return await self._handle_decompose_goal(intent, task_type, params)
+            return await self._handle_decompose_goal(
+                intent, task_type, params, organization_id=organization_id
+            )
+
+        # Offensive intent gate
+        if intent == "phishing_campaign":
+            from app.core.config import settings
+            if not settings.UNSAFE_FEATURES_ENABLED:
+                return "Offensive / phishing simulation campaigns are disabled until UNSAFE_FEATURES_ENABLED is true."
 
         # Direct tool invocation
         if intent in ("check_hash", "scan_ip", "vuln_scan") or (self._llm and intent in ("investigate_ip",)):
-            tool_result = await self._handle_invoke_tool(intent, params)
+            tool_result = await self._handle_invoke_tool(intent, params, organization_id=organization_id)
             if tool_result:
                 return tool_result
 
         # Capability-based agent dispatch
         capability = _get_capability_for_intent(intent)
         if capability and task_type:
-            return await self._dispatch_to_agent(intent, task_type, params, capability)
+            return await self._dispatch_to_agent(
+                intent, task_type, params, capability,
+                organization_id=organization_id, user_id=user_id,
+            )
         if task_type:
-            return await self._dispatch_to_orchestrator(intent, task_type, params)
+            return await self._dispatch_to_orchestrator(
+                intent, task_type, params, organization_id=organization_id
+            )
         if intent in ("deploy_service", "teardown_service", "list_deployments", "deploy_full"):
             return await self._handle_deployment(intent, params)
 
@@ -390,6 +454,21 @@ class ChatOrchestratorAgent(BaseAgent):
     # Handler implementations
     # ------------------------------------------------------------------
 
+    async def _handle_general_chat(self, params: Dict[str, Any], payload: Dict[str, Any]) -> Optional[str]:
+        """Free-form conversational reply via the LLM (not a platform command)."""
+        if not self._llm:
+            return None
+        message = payload.get("message", "") or params.get("target", "")
+        history = payload.get("history") or []
+        try:
+            chat = getattr(self._llm, "chat", None)
+            if chat is None:
+                return None
+            return await chat(message, history)
+        except Exception as e:
+            self._logger.warning(f"General chat failed: {e}")
+            return None
+
     async def _handle_status(self) -> str:
         """Report platform health."""
         from app.tools.registry.registry import ToolRegistry
@@ -397,7 +476,8 @@ class ChatOrchestratorAgent(BaseAgent):
         from app.orchestrator.manager.orchestrator import Orchestrator
 
         try:
-            tool_stats = await ToolRegistry.get_instance().get_registry_stats()
+            tool_registry = await ToolRegistry.get_instance()
+            tool_stats = await tool_registry.get_registry_stats()
             agent_registry = AgentRegistry.get_instance()
             agent_stats = await agent_registry.get_registry_stats()
             orchestrator = await Orchestrator.get_instance()
@@ -422,7 +502,8 @@ class ChatOrchestratorAgent(BaseAgent):
         from app.agents.registry.registry import AgentRegistry
 
         try:
-            agents = await self.agent_registry.list_agents()
+            agent_registry = getattr(self, "agent_registry", None) or AgentRegistry.get_instance()
+            agents = await agent_registry.list_agents()
             tool_list = await self._list_tools()
 
             lines = [f"**{len(agents)} Agents Registered:**"]
@@ -439,7 +520,8 @@ class ChatOrchestratorAgent(BaseAgent):
         """Get a summary string of available tools."""
         from app.tools.registry.registry import ToolRegistry
         try:
-            tools = await ToolRegistry.get_instance().list_tools(enabled_only=True)
+            tool_registry = await ToolRegistry.get_instance()
+            tools = await tool_registry.list_tools(enabled_only=True)
             names = [t.name for t in tools[:20]]
             count = len(tools)
             extra = f" and {count - 20} more" if count > 20 else ""
@@ -453,20 +535,30 @@ class ChatOrchestratorAgent(BaseAgent):
         task_type: TaskType,
         params: Dict[str, Any],
         capability: AgentCapability,
+        organization_id: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> str:
         """Find a matching agent by capability and execute it directly."""
         from app.agents.registry.registry import AgentRegistry
 
+        if organization_id is None or user_id is None:
+            return "Organization and user context required to execute agents."
+
         try:
-            agents = AgentRegistry.get_instance().find_agents_by_capability(capability, available_only=True)
+            agents = await AgentRegistry.get_instance().find_agents_by_capability(
+                capability, available_only=True
+            )
             if not agents:
                 return f"No available agent found for {capability.value}."
 
             agent = agents[0]
             ctx = AgentExecutionContext(
-                task_id=uuid4(),
+                task_id=str(uuid4()),
                 capability=capability,
                 payload={"task_type": task_type.value, "description": params.get("target", ""), "parameters": params},
+                organization_id=organization_id,
+                user_id=user_id,
+                correlation_id=str(uuid4()),
                 timeout_seconds=120,
             )
             result = await agent.execute(ctx)
@@ -478,12 +570,18 @@ class ChatOrchestratorAgent(BaseAgent):
                 if summary:
                     return f"**{intent.replace('_', ' ').title()}:**\n{summary}"
                 return f"**{intent.replace('_', ' ').title()}:**\n{findings}"
-            return f"Agent returned status: {result.status.value}" + (f" — {result.error_message}" if result.error_message else "")
+            return f"Agent returned status: {result.status.value}" + (f" — {result.error}" if result.error else "")
 
         except Exception as e:
             return f"Error dispatching to agent: {e}"
 
-    async def _dispatch_to_orchestrator(self, intent: str, task_type: TaskType, params: Dict[str, Any]) -> str:
+    async def _dispatch_to_orchestrator(
+        self,
+        intent: str,
+        task_type: TaskType,
+        params: Dict[str, Any],
+        organization_id: Optional[int] = None,
+    ) -> str:
         """Submit a task to the Orchestrator pipeline."""
         from app.orchestrator.manager.orchestrator import Orchestrator
         from app.orchestrator.base.models import OrchestrationTask
@@ -495,6 +593,7 @@ class ChatOrchestratorAgent(BaseAgent):
                 task_type=task_type,
                 title=f"Chat: {intent.replace('_', ' ').title()}",
                 description=f"Auto-generated from chat intent '{intent}': {target}",
+                organization_id=organization_id,
                 priority=50,
                 context={"source": "chat", "intent": intent, "target": target},
             )
@@ -517,8 +616,12 @@ class ChatOrchestratorAgent(BaseAgent):
 
     async def _handle_deployment(self, intent: str, params: Dict[str, Any]) -> str:
         """Handle deploy/teardown requests via DeployerTool."""
+        from app.core.config import settings
         from app.tools.registry.registry import ToolRegistry
         from app.tools.base.models import ToolExecutionRequest
+
+        if not settings.UNSAFE_FEATURES_ENABLED:
+            return "Deployment tools are disabled until UNSAFE_FEATURES_ENABLED is true."
 
         target = params.get("target", "")
 
@@ -575,15 +678,35 @@ class ChatOrchestratorAgent(BaseAgent):
     # Phase 4: Direct tool invocation
     # ------------------------------------------------------------------
 
-    async def _handle_invoke_tool(self, intent: str, params: Dict[str, Any]) -> Optional[str]:
+    async def _handle_invoke_tool(
+        self,
+        intent: str,
+        params: Dict[str, Any],
+        organization_id: Optional[int] = None,
+    ) -> Optional[str]:
         """Invoke a tool directly via ToolRegistry."""
         from app.tools.registry.registry import ToolRegistry
 
         target = params.get("target", "")
 
+        # Active scanning intents require fail-closed Rules of Engagement verification
+        if intent in ("scan_ip", "scan_full", "os_detection", "vuln_scan"):
+            if not organization_id:
+                return "Target scan blocked: organization context is required to verify Rules of Engagement."
+            try:
+                from app.db.session import AsyncSessionLocal
+                from app.repositories.rules_of_engagement import RuleOfEngagementRepository
+
+                async with AsyncSessionLocal() as session:
+                    roe_repo = RuleOfEngagementRepository(session)
+                    if not await roe_repo.is_target_approved(organization_id, str(target)):
+                        return f"Target '{target}' is not approved in the Rules of Engagement."
+            except Exception as e:
+                return f"Target scan blocked: Rules of Engagement verification unavailable ({e})."
+
         # Map intent → (tool_name, action, param_key)
         tool_map: Dict[str, tuple] = {
-            "check_hash": ("abuseipdb", "check_ip", "ip"),
+            "check_hash": ("otx", "lookup_ioc", "value"),
             "investigate_ip": ("abuseipdb", "check_ip", "ip"),
             "scan_ip": ("nmap", "quick_scan", "target"),
             "scan_full": ("nmap", "full_scan", "target"),
@@ -598,6 +721,9 @@ class ChatOrchestratorAgent(BaseAgent):
             return None
 
         tool_name, action, param_key = mapping
+        tool_params = {param_key: target}
+        if intent == "check_hash":
+            tool_params["type"] = "hash"
 
         try:
             registry = await ToolRegistry.get_instance()
@@ -609,7 +735,7 @@ class ChatOrchestratorAgent(BaseAgent):
             req = ToolExecutionRequest(
                 tool_name=tool_name,
                 action=action,
-                parameters={param_key: target},
+                parameters=tool_params,
             )
             result = await tool.execute(req)
 
@@ -627,20 +753,36 @@ class ChatOrchestratorAgent(BaseAgent):
     # Phase 4: Multi-step goal decomposition
     # ------------------------------------------------------------------
 
-    async def _handle_decompose_goal(self, intent: str, task_type: Optional[TaskType], params: Dict[str, Any]) -> str:
+    async def _handle_decompose_goal(
+        self,
+        intent: str,
+        task_type: Optional[TaskType],
+        params: Dict[str, Any],
+        organization_id: Optional[int] = None,
+    ) -> str:
         """Break high-level goals into sub-tasks using LLM, then execute sequentially."""
         from app.orchestrator.manager.orchestrator import Orchestrator
         from app.orchestrator.base.models import OrchestrationTask
 
         if not self._llm:
             # Fallback: single orchestrator task
-            return await self._dispatch_to_orchestrator(intent, task_type or TaskType.VULNERABILITY_ASSESSMENT, params)
+            return await self._dispatch_to_orchestrator(
+                intent,
+                task_type or TaskType.VULNERABILITY_ASSESSMENT,
+                params,
+                organization_id=organization_id,
+            )
 
         message = params.get("target", intent.replace("_", " "))
         steps = await self._llm.decompose_goal(f"User wants to: {message}")
 
         if not steps:
-            return await self._dispatch_to_orchestrator(intent, task_type or TaskType.VULNERABILITY_ASSESSMENT, params)
+            return await self._dispatch_to_orchestrator(
+                intent,
+                task_type or TaskType.VULNERABILITY_ASSESSMENT,
+                params,
+                organization_id=organization_id,
+            )
 
         results = []
         try:
@@ -656,6 +798,7 @@ class ChatOrchestratorAgent(BaseAgent):
                     task_type=st,
                     title=f"Step {step.get('step', i+1)}: {step.get('description', '')[:60]}",
                     description=step.get("description", ""),
+                    organization_id=organization_id,
                     priority=50,
                     context={"source": "chat_decompose", "parent_intent": intent},
                 )
@@ -690,13 +833,19 @@ class ChatOrchestratorAgent(BaseAgent):
     # Phase 4: Memory query
     # ------------------------------------------------------------------
 
-    async def _handle_query_memory(self, params: Dict[str, Any]) -> str:
-        """Search past findings via MemoryManager."""
+    async def _handle_query_memory(
+        self,
+        params: Dict[str, Any],
+        organization_id: Optional[int] = None,
+    ) -> str:
+        """Search past findings via MemoryManager scoped by organization."""
         from app.dependencies import get_memory_manager
 
         target = params.get("target", "")
         if not target:
             return "What would you like me to search for?"
+        if organization_id is None:
+            return "Organization context is required to search memory."
 
         try:
             manager = await get_memory_manager()
@@ -705,8 +854,9 @@ class ChatOrchestratorAgent(BaseAgent):
 
             query = MemorySearchQuery(
                 query_text=target,
+                organization_id=str(organization_id),
                 limit=5,
-                search_strategy=SearchStrategy.HYBRID,
+                strategy=SearchStrategy.HYBRID,
             )
             result = await manager.search_memory(query)
 
@@ -764,26 +914,35 @@ class ChatOrchestratorAgent(BaseAgent):
 
     async def health_check(self) -> "AgentHealthReport":
         from app.agents.base.models import AgentHealthReport
+        from datetime import datetime, timezone
         return AgentHealthReport(
             agent_id=self.agent_id,
             healthy=True,
             status=self._runtime.status,
-            checks={"intent_patterns": len(_INTENT_PATTERNS)},
+            checks={"intent_patterns": bool(_INTENT_PATTERNS)},
             message="ChatOrchestratorAgent operational",
-            checked_at=__import__("datetime").datetime.utcnow(),
+            checked_at=datetime.now(timezone.utc),
         )
 
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
 
-    def _response(self, text: str) -> AgentExecutionResult:
+    def _response(
+        self,
+        text: str,
+        context: Optional[AgentExecutionContext] = None,
+    ) -> AgentExecutionResult:
+        ctx = context or AgentExecutionContext(
+            task_id=uuid4(),
+            capability=AgentCapability.ORCHESTRATION,
+            payload={},
+            organization_id=0,
+            user_id=0,
+            correlation_id=str(uuid4()),
+        )
         return self._build_result(
-            context=AgentExecutionContext(
-                task_id=uuid4(),
-                capability=AgentCapability.ORCHESTRATION,
-                payload={},
-            ),
+            context=ctx,
             status=ExecutionStatus.SUCCESS,
             output={"response": text, "intent": "direct"},
         )

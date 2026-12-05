@@ -12,9 +12,10 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ class PayloadGeneratorAgent(BaseAgent):
             AgentExecutionResult with payload output
         """
         self._mark_busy(str(context.task_id))
-        started_at = __import__("datetime").datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc)
 
         try:
             payload = context.payload or {}
@@ -162,10 +163,15 @@ class PayloadGeneratorAgent(BaseAgent):
         except Exception:
             tool_output = {}
 
-        # Generate deterministic sample content
-        import hashlib
-        seed = f"{fmt}:{lhost}:{lport}:{target_os}"
-        payload_hash = hashlib.sha256(seed.encode()).hexdigest()[:32]
+        if not tool_output:
+            return {
+                "format": fmt,
+                "target_os": target_os,
+                "evasion_techniques": evasion,
+                "status": "unavailable",
+                "summary": "Payload generation unavailable: tool is not configured or reachable.",
+                "confidence": 0.0,
+            }
 
         return {
             "format": fmt,
@@ -174,39 +180,57 @@ class PayloadGeneratorAgent(BaseAgent):
             "lhost": lhost,
             "lport": lport,
             "evasion_techniques": evasion,
-            "payload_hash": payload_hash,
-            "payload_size_bytes": 256 * 1024,
-            "detection_rate": "0/68" if len(evasion) >= 2 else "3/68",
+            "status": "generated",
             "tool_output": tool_output,
-            "sample_command": self._sample_command(fmt, lhost, lport),
             "summary": f"Payload generated: {fmt} for {target_os} ({len(evasion)} evasion technique(s))",
             "confidence": 0.85,
         }
 
     async def _encode_payload(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
-        """Encode an existing payload.
+        """Encode an existing payload using real stdlib base64 or XOR encoding.
 
         Args:
-            parameters: encoding (base64, xor, aes), payload_data
+            parameters: encoding (base64, xor), payload_data, xor_key (optional int)
 
         Returns:
-            Encoded payload
+            Encoded payload metadata and output
         """
-        encoding = parameters.get("encoding", "base64")
-        payload_data = parameters.get("payload_data", "")
+        import base64
 
-        encoding_result = {
-            "base64": f"base64_encoded_{payload_data[:16]}" if payload_data else "placeholder_base64",
-            "xor": {"key": "0xAB", "encoded_size": 1024},
-            "aes": {"key_size": 256, "iv": "0123456789abcdef", "encoded_size": 1024},
-        }
+        encoding = str(parameters.get("encoding", "base64")).strip().lower()
+        payload_data = str(parameters.get("payload_data", ""))
+        raw_bytes = payload_data.encode("utf-8")
+
+        if encoding == "base64":
+            encoded_val = base64.b64encode(raw_bytes).decode("ascii")
+            return {
+                "encoding": "base64",
+                "result": encoded_val,
+                "original_size_bytes": len(raw_bytes),
+                "encoded_size_bytes": len(encoded_val),
+                "status": "encoded",
+                "summary": f"Payload encoded with base64 ({len(raw_bytes)} -> {len(encoded_val)} bytes)",
+            }
+
+        if encoding == "xor":
+            xor_key = int(parameters.get("xor_key", 0xAB)) & 0xFF
+            xored_hex = bytes(b ^ xor_key for b in raw_bytes).hex()
+            return {
+                "encoding": "xor",
+                "result": {"key": hex(xor_key), "ciphertext_hex": xored_hex},
+                "original_size_bytes": len(raw_bytes),
+                "encoded_size_bytes": len(raw_bytes),
+                "status": "encoded",
+                "summary": f"Payload XOR-encoded with key {hex(xor_key)} ({len(raw_bytes)} bytes)",
+            }
 
         return {
             "encoding": encoding,
-            "result": encoding_result.get(encoding, encoding_result["base64"]),
-            "original_size_bytes": len(payload_data) if payload_data else 512,
-            "encoded_size_bytes": 1024,
-            "summary": f"Payload encoded with {encoding}",
+            "result": None,
+            "original_size_bytes": len(raw_bytes),
+            "encoded_size_bytes": 0,
+            "status": "unavailable",
+            "summary": f"Encoding '{encoding}' is unavailable without managed key provisioning.",
         }
 
     async def _check_evasion(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -218,17 +242,14 @@ class PayloadGeneratorAgent(BaseAgent):
         Returns:
             Evasion check results
         """
+        # No real evasion testing tooling is wired — return unavailable.
         techniques = parameters.get("techniques", ["amsi_bypass", "string_obfuscation"])
         return {
             "techniques_tested": techniques,
-            "detection_results": [
-                {"engine": "AMSI", "detected": False, "bypass": True},
-                {"engine": "Windows Defender", "detected": False, "bypass": True},
-                {"engine": "CrowdStrike", "detected": False, "bypass": True},
-                {"engine": "SentinelOne", "detected": False, "bypass": True},
-            ],
-            "overall_detection_rate": "0/68",
-            "summary": f"Evasion check passed: 0/{len(techniques)} technique(s) detected",
+            "detection_results": [],
+            "overall_detection_rate": "unavailable",
+            "status": "unavailable",
+            "summary": "Evasion check unavailable: no evasion testing tool is configured (Phase 4 required).",
         }
 
     async def _check_sandbox_detection(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -240,16 +261,12 @@ class PayloadGeneratorAgent(BaseAgent):
         Returns:
             Sandbox detection capabilities
         """
+        # No real sandbox testing tooling is wired — return unavailable.
         return {
-            "checks": [
-                {"check": "debugger_detection", "present": True},
-                {"check": "vm_artifact_check", "present": True},
-                {"check": "sleep_evasion", "present": False},
-                {"check": "dll_hallowing", "present": True},
-                {"check": "process_hollowing", "present": False},
-            ],
-            "sandbox_evasion_score": 7.5,
-            "summary": "Sandbox detection: 3/5 techniques implemented",
+            "checks": [],
+            "sandbox_evasion_score": 0.0,
+            "status": "unavailable",
+            "summary": "Sandbox detection check unavailable: no tool is configured (Phase 4 required).",
         }
 
     @staticmethod
@@ -292,5 +309,5 @@ class PayloadGeneratorAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="Payload Generator Agent ready",
-            checked_at=__import__("datetime").datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc),
         )

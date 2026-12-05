@@ -51,21 +51,34 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # Referrer policy — only send origin for cross-origin requests
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
 
-        # Content Security Policy — restrict script/style sources
-        # Relaxed enough for the Next.js dev experience (inline scripts/ styles).
-        # Tighten in production when you know exact asset hashes.
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: blob:; "
-            "font-src 'self' data:; "
-            "connect-src 'self' ws: wss:; "
-            "frame-ancestors 'none'; "
-        )
-
-        # HSTS — only in non-dev environments (avoids localhost issues)
+        # Content Security Policy — environment-aware
         from app.core.config import settings
+
+        # Dev: relaxed for Next.js dev experience (inline scripts/styles, WebSocket)
+        # Prod: stricter, no unsafe-inline/eval scripts
+        if settings.ENVIRONMENT in ("local", "development", "test"):
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; "
+                "font-src 'self' data:; "
+                "connect-src 'self' ws: wss:; "
+                "frame-ancestors 'none'; "
+            )
+        else:
+            csp = (
+                "default-src 'self'; "
+                "script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: blob:; "
+                "font-src 'self'; "
+                "connect-src 'self'; "
+                "frame-ancestors 'none'; "
+            )
+        response.headers["Content-Security-Policy"] = csp
+
+        # HSTS
         if settings.ENVIRONMENT not in ("local", "development"):
             response.headers["Strict-Transport-Security"] = (
                 "max-age=31536000; includeSubDomains; preload"

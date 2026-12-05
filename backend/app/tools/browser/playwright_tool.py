@@ -248,10 +248,11 @@ class PlaywrightTool(BaseBrowserTool):
             if url := params.get("url"):
                 await page.goto(url, wait_until="load")
 
-            # Extract table data via JS
-            data = await page.evaluate(f"""
-                (() => {{
-                    const table = document.querySelector('{selector}');
+            # Extract table data via parameterized JS evaluation (no selector string interpolation)
+            data = await page.evaluate(
+                """
+                (sel) => {
+                    const table = document.querySelector(sel);
                     if (!table) return null;
 
                     const headers = Array.from(table.querySelectorAll('th')).map(th => th.innerText.trim());
@@ -260,17 +261,19 @@ class PlaywrightTool(BaseBrowserTool):
                     // If header row exists, skip it for data
                     const dataRows = headers.length > 0 ? rows.slice(1) : rows;
 
-                    return dataRows.map(row => {{
+                    return dataRows.map(row => {
                         const cells = Array.from(row.querySelectorAll('td, th'));
-                        const rowData = {{}};
-                        cells.forEach((cell, i) => {{
-                            const key = headers[i] || `column_${{i}}`;
+                        const rowData = {};
+                        cells.forEach((cell, i) => {
+                            const key = headers[i] || `column_${i}`;
                             rowData[key] = cell.innerText.trim();
-                        }});
+                        });
                         return rowData;
-                    }}).filter(r => Object.keys(r).length > 0);
-                }})()
-            """)
+                    }).filter(r => Object.keys(r).length > 0);
+                }
+                """,
+                selector,
+            )
 
             screenshot = await self._screenshot_page(page)
             elapsed = (time.monotonic() - start) * 1000

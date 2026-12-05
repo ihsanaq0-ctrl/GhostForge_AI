@@ -16,7 +16,8 @@ from app.schemas.approval import (
     ApprovalStatsResponse,
 )
 from app.services.approval import ApprovalService
-from app.dependencies import get_db, get_current_user
+from app.dependencies import get_db, get_auth_context
+from app.dependencies.auth import AuthContext, resolve_org_scope
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +27,11 @@ router = APIRouter(prefix="/approvals", tags=["approvals"])
 @router.post("/request", response_model=ApprovalDetailResponse, status_code=status.HTTP_201_CREATED)
 async def request_approval(
     request: ApprovalRequestCreate,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
-    """Request approval for a high-risk action."""
-    user_id = int(current_user.get("sub", 0))
-
+    """Request approval for a high-risk action — tagged with caller's org."""
+    org_id = resolve_org_scope(ctx, require_org=True)
     try:
         service = ApprovalService(db)
         await service.initialize_workflows()
@@ -40,25 +40,32 @@ async def request_approval(
             title=request.title,
             description=request.description,
             action_type=request.action_type,
-            requested_by=user_id,
+            requested_by=ctx.user_id,
             target_type=request.target_type,
             target_id=request.target_id,
             context_data=request.context_data,
             risk_justification=request.risk_justification,
+            organization_id=org_id,
+            tool_name=request.tool_name,
+            tool_action=request.tool_action,
+            risk_level=request.risk_level,
+            roe_id=request.roe_id,
+            target=request.target,
+            action_class=request.action_class,
         )
 
         if error:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=error)
 
         # Re-fetch with eager-loaded votes
-        approval = await service.get_request(approval.id)
+        approval = await service.get_request(approval.id, organization_id=org_id)
         return ApprovalDetailResponse.model_validate(approval)
 
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Failed to create approval request: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create approval request")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to create approval request") from e
 
 
 @router.get("", response_model=ApprovalListPaginatedResponse)
@@ -68,16 +75,18 @@ async def list_approvals(
     requested_by: Optional[int] = Query(None, description="Filter by requestor"),
     page: int = Query(1, ge=1, description="Page number"),
     limit: int = Query(50, ge=1, le=100, description="Items per page"),
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalListPaginatedResponse:
-    """List approval requests with filtering."""
+    """List approval requests with filtering — scoped to caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
     try:
         service = ApprovalService(db)
         requests, total = await service.list_requests(
             status=status_filter,
             action_type=action_type,
             requested_by=requested_by,
+            organization_id=org_id,
             page=page,
             limit=limit,
         )
@@ -102,21 +111,42 @@ async def list_approvals(
             approvals=approval_list, total=total, page=page, limit=limit, pages=pages
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to list approvals: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to list approvals")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to list approvals") from e
 
 
-@router.get("/{request_id}", response_model=ApprovalDetailResponse)
+@router.get("/summary", response_model=ApprovalStatsResponse)
+async def get_approval_stats(
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> ApprovalStatsResponse:
+    """Get approval workflow statistics scoped to caller's organization."""
+    org_id = resolve_org_scope(ctx, require_org=False)
+    try:
+        service = ApprovalService(db)
+        stats = await service.get_stats(organization_id=org_id)
+        return ApprovalStatsResponse(**stats)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get approval stats: {str(e)}", exc_info=True)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve statistics") from e
+
+
+@router.get("/{request_id:int}", response_model=ApprovalDetailResponse)
 async def get_approval_status(
     request_id: int,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
     """Get approval request details including votes."""
+    org_id = resolve_org_scope(ctx, require_org=False)
     try:
         service = ApprovalService(db)
-        approval = await service.get_request(request_id)
+        approval = await service.get_request(request_id, organization_id=org_id)
 
         if not approval:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Approval request not found")
@@ -127,32 +157,26 @@ async def get_approval_status(
         raise
     except Exception as e:
         logger.error(f"Failed to get approval {request_id}: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve approval")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve approval") from e
 
 
-@router.post("/{request_id}/approve", response_model=ApprovalDetailResponse)
+@router.post("/{request_id:int}/approve", response_model=ApprovalDetailResponse)
 async def approve_request(
     request_id: int,
     vote_data: ApprovalVoteRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
     """Vote to approve a request."""
-    sub = current_user.get("sub")
-    if sub is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
-    user_id = int(sub)
-    org_id = current_user.get("org_id")
-    is_superuser = current_user.get("is_superuser", False)
-
+    org_id = resolve_org_scope(ctx, require_org=False)
     try:
         service = ApprovalService(db)
         result, error = await service.approve_request(
             request_id=request_id,
-            voter_id=user_id,
+            voter_id=ctx.user_id,
             reason=vote_data.reason,
             org_id=org_id,
-            is_superuser=is_superuser,
+            is_superuser=ctx.is_superuser,
         )
 
         if not result:
@@ -169,32 +193,26 @@ async def approve_request(
         raise
     except Exception as e:
         logger.error(f"Failed to approve request {request_id}: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process approval")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process approval") from e
 
 
-@router.post("/{request_id}/deny", response_model=ApprovalDetailResponse)
+@router.post("/{request_id:int}/deny", response_model=ApprovalDetailResponse)
 async def deny_request(
     request_id: int,
     vote_data: ApprovalVoteRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     db: AsyncSession = Depends(get_db),
 ) -> ApprovalDetailResponse:
     """Vote to deny a request."""
-    sub = current_user.get("sub")
-    if sub is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload")
-    user_id = int(sub)
-    org_id = current_user.get("org_id")
-    is_superuser = current_user.get("is_superuser", False)
-
+    org_id = resolve_org_scope(ctx, require_org=False)
     try:
         service = ApprovalService(db)
         result, error = await service.deny_request(
             request_id=request_id,
-            voter_id=user_id,
+            voter_id=ctx.user_id,
             reason=vote_data.reason,
             org_id=org_id,
-            is_superuser=is_superuser,
+            is_superuser=ctx.is_superuser,
         )
 
         if not result:
@@ -211,19 +229,4 @@ async def deny_request(
         raise
     except Exception as e:
         logger.error(f"Failed to deny request {request_id}: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process denial")
-
-
-@router.get("/stats/overview", response_model=ApprovalStatsResponse)
-async def get_approval_stats(
-    current_user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> ApprovalStatsResponse:
-    """Get approval workflow statistics."""
-    try:
-        service = ApprovalService(db)
-        stats = await service.get_stats()
-        return ApprovalStatsResponse(**stats)
-    except Exception as e:
-        logger.error(f"Failed to get approval stats: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to retrieve statistics")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to process denial") from e

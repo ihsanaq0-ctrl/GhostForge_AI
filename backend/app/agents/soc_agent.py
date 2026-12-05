@@ -13,14 +13,20 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
+from app.core.config import settings
 
 SEVERITY_LEVELS = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 SEVERITY_ORDER = ["info", "low", "medium", "high", "critical"]
 
+# MITRE_MAP: Approved static fallback when the mitre_attack service is unavailable.
+# This is a curated subset of MITRE ATT&CK tactics and techniques.
+# Primary resolution is via app.services.mitre_attack in _map_mitre().
+# TODO: Sync with MITRE ATT&CK Enterprise v16 annually.
 MITRE_MAP = {
     "initial_access": {"tactics": ["Initial Access"], "techniques": ["T1078", "T1190", "T1133"]},
     "execution": {"tactics": ["Execution"], "techniques": ["T1059", "T1204", "T1047"]},
@@ -71,7 +77,7 @@ class SOCAgent(BaseAgent):
             AgentExecutionResult with triage findings
         """
         self._mark_busy(str(context.task_id))
-        started_at = __import__("datetime").datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc)
 
         try:
             payload = context.payload or {}
@@ -89,7 +95,7 @@ class SOCAgent(BaseAgent):
             else:
                 output = await self._investigate_generic(task_type, description)
 
-            elapsed = (__import__("datetime").datetime.utcnow().replace(tzinfo=None) - started_at).total_seconds() * 1000
+            elapsed = (datetime.now(timezone.utc) - started_at).total_seconds() * 1000
 
             self._increment_task_count()
             self._mark_idle()
@@ -105,7 +111,7 @@ class SOCAgent(BaseAgent):
             return self._build_result(
                 context=context,
                 status=ExecutionStatus.FAILED,
-                output={"error": str(e)},
+                output={"error": str(e)} if settings.DEBUG else {"error": "Agent execution failed"},
             )
 
     async def _triage_alert(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -294,5 +300,5 @@ class SOCAgent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="SOC Agent ready",
-            checked_at=__import__("datetime").datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc),
         )

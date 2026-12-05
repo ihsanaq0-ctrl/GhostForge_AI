@@ -27,6 +27,12 @@ class ApprovalActionType(str, enum.Enum):
     CASE_CLOSURE = "case_closure"
     SYSTEM_CONFIG_CHANGE = "system_config_change"
     DATA_EXPORT = "data_export"
+    # Phase 2 — red-team action types
+    CAMPAIGN_LAUNCH = "campaign_launch"
+    PAYLOAD_GENERATION = "payload_generation"
+    C2_DEPLOYMENT = "c2_deployment"
+    C2_TEARDOWN = "c2_teardown"
+    PURPLE_EXERCISE = "purple_exercise"
 
 
 class ApprovalWorkflow(BaseModel):
@@ -101,6 +107,28 @@ class ApprovalRequest(BaseModel):
     )
     approved_votes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     denied_votes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Organization context
+    organization_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+
+    # ── Phase 2 — scope-hash binding ─────────────────────────────────
+    scope_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True,
+    )  # SHA-256 of (org, target, target_type, action_class, tool, action)
+    tool_name: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True,
+    )  # Which tool is being authorised
+    tool_action: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True,
+    )  # Which action on that tool
+    risk_level: Mapped[Optional[str]] = mapped_column(
+        String(20), nullable=True,
+    )  # From RiskLevel enum
+    roe_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("rules_of_engagement.id"), nullable=True,
+    )  # The RoE that covers this request
 
     # Expiry
     expires_at: Mapped[Optional[str]] = mapped_column(
@@ -202,10 +230,109 @@ DEFAULT_WORKFLOWS = [
         "description": "Requires Admin + DFIR (2/2)",
         "action_type": ApprovalActionType.EVIDENCE_DESTRUCTION,
         "required_votes": 2,
-        "required_roles": ["Admin", "DFIR"],
+        "required_roles": ["Admin", "DFIR", "DFIR Analyst", "Organization Admin"],
         "allow_self_approval": False,
         "auto_expire_hours": 72,
         "escalation_role": "SOC Lead",
         "escalation_hours": 36,
+    },
+    {
+        "name": "IOC Deletion",
+        "description": "Requires 2 privileged reviewers to delete threat indicators",
+        "action_type": ApprovalActionType.IOC_DELETION,
+        "required_votes": 2,
+        "required_roles": ["SOC Lead", "SOC Manager", "Organization Admin"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 48,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 24,
+    },
+    {
+        "name": "Case Closure",
+        "description": "Requires 2 reviewers to close a security case",
+        "action_type": ApprovalActionType.CASE_CLOSURE,
+        "required_votes": 2,
+        "required_roles": ["SOC Lead", "SOC Manager", "DFIR Analyst", "Organization Admin"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 48,
+        "escalation_role": "SOC Lead",
+        "escalation_hours": 24,
+    },
+    {
+        "name": "System Config Change",
+        "description": "Requires Organization Admin + SOC Lead (2/2)",
+        "action_type": ApprovalActionType.SYSTEM_CONFIG_CHANGE,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 24,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 12,
+    },
+    {
+        "name": "Data Export",
+        "description": "Requires 2 privileged reviewers for sensitive data export",
+        "action_type": ApprovalActionType.DATA_EXPORT,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead", "SOC Manager"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 48,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 24,
+    },
+    {
+        "name": "Red Team Campaign Launch",
+        "description": "Requires 2 privileged reviewers before launching offensive campaigns",
+        "action_type": ApprovalActionType.CAMPAIGN_LAUNCH,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead", "SOC Manager"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 24,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 12,
+    },
+    {
+        "name": "Payload Generation",
+        "description": "Requires 2 privileged reviewers for payload generation",
+        "action_type": ApprovalActionType.PAYLOAD_GENERATION,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead", "SOC Manager"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 24,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 12,
+    },
+    {
+        "name": "C2 Deployment",
+        "description": "Requires 2 senior approvers before deploying C2 infrastructure",
+        "action_type": ApprovalActionType.C2_DEPLOYMENT,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 12,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 6,
+    },
+    {
+        "name": "C2 Teardown",
+        "description": "Requires 2 reviewers to authorize C2 infrastructure teardown",
+        "action_type": ApprovalActionType.C2_TEARDOWN,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead", "SOC Manager"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 12,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 6,
+    },
+    {
+        "name": "Purple Team Exercise",
+        "description": "Requires 2 privileged reviewers before running purple-team exercises",
+        "action_type": ApprovalActionType.PURPLE_EXERCISE,
+        "required_votes": 2,
+        "required_roles": ["Organization Admin", "SOC Lead", "SOC Manager"],
+        "allow_self_approval": False,
+        "auto_expire_hours": 48,
+        "escalation_role": "Organization Admin",
+        "escalation_hours": 24,
     },
 ]

@@ -137,8 +137,9 @@ export default function BrowserPage() {
         <CardContent className="space-y-4">
           {/* URL bar */}
           <div>
-            <label className="block text-sm font-medium text-cyberdark-700 mb-1">URL</label>
+            <label htmlFor="browser-url" className="block text-sm font-medium text-cyberdark-700 mb-1">URL</label>
             <input
+              id="browser-url"
               type="text"
               value={url}
               onChange={e => setUrl(e.target.value)}
@@ -150,8 +151,8 @@ export default function BrowserPage() {
 
           {/* Action selector */}
           <div>
-            <label className="block text-sm font-medium text-cyberdark-700 mb-2">Action</label>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <span className="block text-sm font-medium text-cyberdark-700 mb-2">Action</span>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2" role="group" aria-label="Browser action">
               {actions.map(a => (
                 <button
                   key={a.value}
@@ -172,10 +173,11 @@ export default function BrowserPage() {
           {/* Dynamic parameter input */}
           {(action === 'screenshot' || action === 'extract_text' || action === 'extract_table' || action === 'click' || action === 'get_html') && (
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">
+              <label htmlFor="browser-selector" className="block text-sm font-medium text-cyberdark-700 mb-1">
                 CSS Selector {action === 'extract_table' ? '(required for table)' : '(optional)'}
               </label>
               <input
+                id="browser-selector"
                 type="text"
                 value={customSelector}
                 onChange={e => setCustomSelector(e.target.value)}
@@ -187,10 +189,11 @@ export default function BrowserPage() {
 
           {action === 'fill_form' && (
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">
-                Form Fields (JSON) — {'{'} "selector": "value" {'}'}
+              <label htmlFor="browser-form-fields" className="block text-sm font-medium text-cyberdark-700 mb-1">
+                Form Fields (JSON) — {'{'} {'"'}selector{'"'}: {'"'}value{'"'} {'}'}
               </label>
               <textarea
+                id="browser-form-fields"
                 value={formFields}
                 onChange={e => setFormFields(e.target.value)}
                 rows={3}
@@ -201,8 +204,9 @@ export default function BrowserPage() {
 
           {action === 'execute_js' && (
             <div>
-              <label className="block text-sm font-medium text-cyberdark-700 mb-1">JavaScript Code</label>
+              <label htmlFor="browser-js-code" className="block text-sm font-medium text-cyberdark-700 mb-1">JavaScript Code</label>
               <textarea
+                id="browser-js-code"
                 value={customScript}
                 onChange={e => setCustomScript(e.target.value)}
                 rows={4}

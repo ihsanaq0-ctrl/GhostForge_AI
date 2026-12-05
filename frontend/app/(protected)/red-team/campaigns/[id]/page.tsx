@@ -1,14 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, use } from 'react';
 import { useRouter } from 'next/navigation';
 import Card, { CardContent } from '@/components/Card';
 import Badge from '@/components/Badge';
 import { api } from '@/lib/api';
 
 interface CampaignData {
-  campaign_id: string;
+  campaign_id: number | string;
+  name?: string;
   status: string;
+  state?: string;
   target?: string;
   phases_completed?: number;
   phases_total?: number;
@@ -23,17 +25,18 @@ const PHASE_COLORS: Record<string, 'success' | 'info' | 'warning' | 'default'> =
   failed: 'warning',
 };
 
-export default function CampaignDetail({ params }: { params: { id: string } }) {
+export default function CampaignDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
   const router = useRouter();
   const [data, setData] = useState<CampaignData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<CampaignData>(`/api/v1/red-team/campaigns/${params.id}`)
+    api.get<CampaignData>(`/api/v1/red-team/campaigns/${id}`)
       .then((res) => { setData(res); setLoading(false); })
       .catch((err) => { setError(err.message); setLoading(false); });
-  }, [params.id]);
+  }, [id]);
 
   if (loading) {
     return (
@@ -75,11 +78,13 @@ export default function CampaignDetail({ params }: { params: { id: string } }) {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-cyberdark-900">Campaign {data.campaign_id?.slice(0, 8) || params.id.slice(0, 8)}</h1>
+            <h1 className="text-2xl font-bold text-cyberdark-900">
+              {data.name || `Campaign ${String(data.campaign_id ?? id).slice(0, 8)}`}
+            </h1>
             {data.target && <p className="text-sm text-cyberdark-500">Target: {data.target}</p>}
           </div>
-          <Badge variant={data.status === 'completed' ? 'success' : data.status === 'running' ? 'info' : 'default'}>
-            {data.status}
+          <Badge variant={(data.status || data.state) === 'completed' ? 'success' : (data.status || data.state) === 'running' ? 'info' : 'default'}>
+            {data.status || data.state}
           </Badge>
         </div>
 

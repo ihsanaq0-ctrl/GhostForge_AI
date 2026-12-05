@@ -12,7 +12,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.dependencies import get_experience_store, get_feedback_service, get_current_user
+from app.dependencies import get_experience_store, get_feedback_service, get_auth_context
+from app.dependencies.auth import AuthContext, resolve_org_scope
 from app.schemas.experience import (
     FeedbackRequest,
     FeedbackResponse,
@@ -29,7 +30,7 @@ router = APIRouter()
 @router.post("/feedback", response_model=FeedbackResponse, status_code=status.HTTP_200_OK)
 async def record_feedback(
     request: FeedbackRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     feedback_service=Depends(get_feedback_service),
 ) -> FeedbackResponse:
     """Record analyst feedback on a past orchestration decision.
@@ -48,12 +49,14 @@ async def record_feedback(
         404: If decision_id not found
         400: If feedback_type is invalid
     """
+    org_id = resolve_org_scope(ctx, require_org=True)
     try:
         result = await feedback_service.record_feedback(
             decision_id=request.decision_id,
             feedback_type=request.feedback_type,
             score=request.score,
             notes=request.notes,
+            organization_id=org_id,
         )
 
         logger.info(
@@ -88,7 +91,7 @@ async def record_feedback(
 
 @router.get("/experiences", response_model=ExperienceListResponse)
 async def list_experiences(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     task_type: Optional[str] = Query(None, description="Filter by task type"),
     limit: int = Query(50, ge=1, le=200, description="Max results"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
@@ -109,11 +112,13 @@ async def list_experiences(
     Returns:
         Paginated list of experiences
     """
+    org_id = resolve_org_scope(ctx, require_org=False)
     records, total = await store.get_experiences(
         task_type=task_type,
         limit=limit,
         offset=offset,
         has_feedback=has_feedback,
+        organization_id=org_id,
     )
 
     items = [
@@ -145,7 +150,7 @@ async def list_experiences(
 
 @router.get("/analytics", response_model=ExperienceAnalyticsResponse)
 async def get_analytics(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     store=Depends(get_experience_store),
 ) -> ExperienceAnalyticsResponse:
     """Get aggregate outcome analytics across all task types.
@@ -156,12 +161,13 @@ async def get_analytics(
     Returns:
         Aggregate analytics data
     """
-    return await store.get_analytics()
+    org_id = resolve_org_scope(ctx, require_org=False)
+    return await store.get_analytics(organization_id=org_id)
 
 
-@router.get("/stats", response_model=LearningStatsResponse)
+@router.get("/summary", response_model=LearningStatsResponse)
 async def get_learning_stats(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(get_auth_context),
     task_type: str = Query(..., description="Task type to get stats for"),
     store=Depends(get_experience_store),
 ) -> LearningStatsResponse:
@@ -176,7 +182,8 @@ async def get_learning_stats(
     Returns:
         Learning stats including trend direction
     """
-    stats = await store.get_learning_stats(task_type)
+    org_id = resolve_org_scope(ctx, require_org=False)
+    stats = await store.get_learning_stats(task_type, organization_id=org_id)
 
     return LearningStatsResponse(
         task_type=stats["task_type"],

@@ -13,10 +13,10 @@ export default function ReportsPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<any>('/api/v1/alerts/stats/overview').catch(() => null),
-      api.get<any>('/api/v1/cases/stats/overview').catch(() => null),
-      api.get<any>('/api/v1/iocs/stats/overview').catch(() => null),
-      api.get<any>('/api/v1/orchestration/stats').catch(() => null),
+      api.get<any>('/api/v1/alerts/summary').catch(() => null),
+      api.get<any>('/api/v1/cases/summary').catch(() => null),
+      api.get<any>('/api/v1/iocs/summary').catch(() => null),
+      api.get<any>('/api/v1/orchestration/summary').catch(() => null),
     ]).then(([alerts, cases, iocs, orch]) => {
       if (!alerts && !cases && !iocs && !orch) {
         setError('Unable to load report data. Ensure the backend is running.');

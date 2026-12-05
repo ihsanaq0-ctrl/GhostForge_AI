@@ -39,12 +39,12 @@ log_info() {
 
 log_pass() {
     echo -e "${GREEN}✓${NC} $*" | tee -a "$VERIFICATION_REPORT"
-    ((CHECKS_PASSED++))
+    CHECKS_PASSED=$((CHECKS_PASSED + 1))
 }
 
 log_fail() {
     echo -e "${RED}✗${NC} $*" | tee -a "$VERIFICATION_REPORT"
-    ((CHECKS_FAILED++))
+    CHECKS_FAILED=$((CHECKS_FAILED + 1))
 }
 
 log_warn() {

@@ -42,19 +42,19 @@ help: ## Display all available commands
 # SETUP & INFRASTRUCTURE
 # ============================================================================
 
-setup: ## Initial project setup (checks requirements, builds, starts services)
+setup: ## Initial project setup (builds and starts services)
 	@echo "$(BLUE)Setting up GhostForge AI...$(NC)"
-	@bash scripts/setup.sh
+	@docker compose up -d --build
 	@echo "$(GREEN)✓ Setup complete!$(NC)"
 
 up: ## Start all services
 	@echo "$(BLUE)Starting services...$(NC)"
-	@bash scripts/start.sh
+	@docker compose up -d
 	@echo "$(GREEN)✓ Services started!$(NC)"
 
 down: ## Stop all services
 	@echo "$(BLUE)Stopping services...$(NC)"
-	@bash scripts/stop.sh
+	@docker compose down
 	@echo "$(GREEN)✓ Services stopped!$(NC)"
 
 ps: ## Show running services
@@ -63,11 +63,11 @@ ps: ## Show running services
 
 health: ## Check service health (PostgreSQL, Redis, Qdrant, FastAPI, Next.js)
 	@echo "$(BLUE)Checking service health...$(NC)"
-	@bash scripts/health-check.sh
+	@bash infra/scripts-health-check.sh
 
 reset: ## Reset development environment (stop, remove volumes, restart)
 	@echo "$(YELLOW)Resetting development environment...$(NC)"
-	@bash scripts/reset.sh
+	@bash infra/scripts-reset-dev.sh
 	@echo "$(GREEN)✓ Environment reset!$(NC)"
 
 # ============================================================================
@@ -139,7 +139,7 @@ ci: lint backend-test frontend-test ## Run CI checks (lint + tests)
 
 migrate: ## Run database migrations
 	@echo "$(BLUE)Running database migrations...$(NC)"
-	@bash scripts/migrate.sh
+	@bash infra/scripts-migrate-db.sh
 	@echo "$(GREEN)✓ Migrations complete!$(NC)"
 
 seed: ## Run database migrations (creates/updates all tables)
@@ -149,16 +149,16 @@ seed: ## Run database migrations (creates/updates all tables)
 
 db-backup: ## Backup database to timestamped file
 	@echo "$(BLUE)Backing up database...$(NC)"
-	@bash scripts/backup-all.sh
+	@bash infra/scripts-backup-all.sh
 	@echo "$(GREEN)✓ Backup complete!$(NC)"
 
 db-restore: ## Restore from backup archive (interactive)
-	@bash scripts/restore.sh
+	@bash infra/database-postgres-restore.sh
 	@echo "$(GREEN)✓ Restore complete!$(NC)"
 
 schedule-backup: ## Schedule automated backups via cron
 	@echo "$(BLUE)Scheduling automated backups...$(NC)"
-	@bash scripts/schedule-backup.sh
+	@bash infra/scripts-cron-setup.sh
 	@echo "$(GREEN)✓ Backup scheduled!$(NC)"
 
 shell-db: ## Open PostgreSQL shell
@@ -196,7 +196,7 @@ clean: ## Clean temporary files and Docker artifacts
 
 verify-env: ## Verify environment setup (check .env, Docker, images)
 	@echo "$(BLUE)Verifying environment...$(NC)"
-	@bash scripts/verify-env.sh
+	@bash infra/scripts-verify-setup.sh
 
 # ============================================================================
 # ERROR HANDLING

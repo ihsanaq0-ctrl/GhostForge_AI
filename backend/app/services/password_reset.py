@@ -40,7 +40,7 @@ class PasswordResetService:
         user = await self.user_repo.get_by_email(email)
         if not user:
             # Don't reveal whether the email exists
-            logger.info(f"Password reset requested for unknown email: {email}")
+            logger.info("Password reset requested for unknown email")
             return True, "If that email is registered, a reset link has been generated."
 
         token = secrets.token_urlsafe(RESET_TOKEN_BYTES)
@@ -69,12 +69,11 @@ class PasswordResetService:
         )
 
         if email_sent:
-            logger.info(f"Password reset email sent to {user.email}")
+            logger.info("Password reset email sent", extra={"user_id": user.id})
         else:
             logger.warning(
-                f"Password reset for {user.email}: "
-                f"no SMTP configured or send failed. "
-                f"Token (valid {RESET_TOKEN_TTL_HOURS}h): {reset_url}"
+                "Password reset email delivery failed or SMTP not configured",
+                extra={"user_id": user.id},
             )
 
         return True, "If that email is registered, a reset link has been generated."
@@ -90,11 +89,15 @@ class PasswordResetService:
         if not user:
             return False, "Invalid or expired reset token."
 
-        # Check expiry
+        # Check expiry (normalize naive SQLite datetimes to UTC)
         if not user.password_reset_expires:
             return False, "Invalid or expired reset token."
 
-        if datetime.now(timezone.utc) > user.password_reset_expires:
+        expires_at = user.password_reset_expires
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+        if datetime.now(timezone.utc) > expires_at:
             # Clear the expired token
             user.password_reset_token = None
             user.password_reset_expires = None
@@ -112,6 +115,9 @@ class PasswordResetService:
         # Reset failed login attempts (user may have been locked out)
         user.failed_login_attempts = 0
         user.locked_until = None
+
+        # Revoke all previously issued access/refresh tokens
+        user.tokens_valid_after = datetime.now(timezone.utc)
 
         self.session.add(user)
         await self.session.commit()

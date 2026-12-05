@@ -9,15 +9,25 @@ type Message = {
   content: string;
 };
 
+function createConversationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `conv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function ChatContent() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [connecting, setConnecting] = useState(true);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const convIdRef = useRef<string>(crypto.randomUUID());
+  const convIdRef = useRef<string>(createConversationId());
   const bottomRef = useRef<HTMLDivElement>(null);
   const reconnectRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unmountedRef = useRef(false);
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -30,6 +40,11 @@ function ChatContent() {
       setError('Not authenticated. Please log in first.');
       setConnecting(false);
       return;
+    }
+
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
     }
 
     setConnecting(true);
@@ -64,35 +79,41 @@ function ChatContent() {
         }
         // 'status' type is silently ignored (no typing indicator for now)
       } catch {
-        // ignore
+        // ignore malformed frames
       }
     };
 
     ws.onerror = () => {
-      setError('WebSocket connection error. Trying REST fallback...');
+      setError('WebSocket unavailable — messages will use REST fallback.');
       setConnecting(false);
     };
 
     ws.onclose = (event) => {
       wsRef.current = null;
-      if (event.code !== 4001 && reconnectRef.current < 5) {
+      setConnecting(false);
+      if (!unmountedRef.current && event.code !== 4001 && reconnectRef.current < 5) {
         reconnectRef.current += 1;
         const delay = Math.min(1000 * 2 ** reconnectRef.current, 30000);
-        setTimeout(connect, delay);
+        reconnectTimerRef.current = setTimeout(connect, delay);
       }
     };
   }, []);
 
   useEffect(() => {
+    unmountedRef.current = false;
     connect();
     return () => {
+      unmountedRef.current = true;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+      }
       wsRef.current?.close();
     };
   }, [connect]);
 
   const sendMessage = async () => {
     const text = input.trim();
-    if (!text || connecting) return;
+    if (!text || sending) return;
 
     setInput('');
     setMessages((prev) => [...prev, { role: 'user', content: text }]);
@@ -109,6 +130,7 @@ function ChatContent() {
     }
 
     // Fallback to REST
+    setSending(true);
     try {
       const data = await api.post('/api/v1/chat/message', {
         message: text,
@@ -120,6 +142,8 @@ function ChatContent() {
       ]);
     } catch (err: any) {
       setError(err.message || 'Failed to send message');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -133,11 +157,16 @@ function ChatContent() {
   return (
     <div className="mx-auto flex h-[calc(100vh-10rem)] max-w-4xl flex-col">
       {/* Header */}
-      <div className="border-b border-gray-200 px-4 py-3">
-        <h1 className="text-lg font-semibold text-gray-900">GhostForge AI Assistant</h1>
-        <p className="text-sm text-gray-500">
-          Ask me to investigate, scan, deploy, or report on security operations
-        </p>
+      <div className="border-b border-gray-200 px-4 py-3 flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold text-gray-900">GhostForge AI Assistant</h1>
+          <p className="text-sm text-gray-500">
+            Ask me to investigate, scan, deploy, or report on security operations
+          </p>
+        </div>
+        <span className="text-xs text-cyberdark-500">
+          {connecting ? 'Connecting…' : wsRef.current?.readyState === WebSocket.OPEN ? 'Live WS' : 'REST fallback'}
+        </span>
       </div>
 
       {/* Messages */}
@@ -147,7 +176,7 @@ function ChatContent() {
             <p className="text-4xl">👻</p>
             <p className="mt-2 text-lg font-medium text-gray-900">How can I help you today?</p>
             <p className="mt-1 text-sm text-gray-500">
-              Try: "investigate IP 8.8.8.8" or "show platform status"
+              Try: {'"'}investigate IP 8.8.8.8{'"'} or {'"'}show platform status{'"'}
             </p>
           </div>
         )}
@@ -184,14 +213,14 @@ function ChatContent() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={connecting ? 'Connecting...' : 'Type your message...'}
-            disabled={connecting}
+            placeholder={sending ? 'Sending...' : 'Type your message...'}
+            disabled={sending}
             rows={1}
             className="min-h-[2.5rem] flex-1 resize-none rounded-xl border border-gray-300 px-4 py-2 text-sm focus:border-ghostforge-500 focus:outline-none focus:ring-2 focus:ring-ghostforge-200 disabled:opacity-50"
           />
           <button
             onClick={sendMessage}
-            disabled={connecting || !input.trim()}
+            disabled={sending || !input.trim()}
             className="rounded-xl bg-ghostforge-500 px-5 py-2 text-sm font-medium text-white hover:bg-ghostforge-600 disabled:opacity-50"
           >
             Send

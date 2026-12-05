@@ -13,9 +13,10 @@ from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from app.agents.base.agent import BaseAgent
-from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentMetadata
+from app.agents.base.models import AgentExecutionContext, AgentExecutionResult, AgentHealthReport, AgentMetadata
 from app.agents.base.types import AgentCapability, AgentType, ExecutionStatus
 from app.tools.registry.registry import ToolRegistry
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,7 @@ class C2Agent(BaseAgent):
             AgentExecutionResult with operation results
         """
         self._mark_busy(str(context.task_id))
-        started_at = __import__("datetime").datetime.utcnow().replace(tzinfo=None)
+        started_at = datetime.now(timezone.utc)
 
         try:
             payload = context.payload or {}
@@ -120,16 +121,23 @@ class C2Agent(BaseAgent):
             logger.debug(f"C2 tool {framework} unavailable: {e}")
             tool_output = {}
 
+        if not tool_output:
+            return {
+                "framework": framework,
+                "domain": domain,
+                "listener": listener_type,
+                "status": "unavailable",
+                "summary": f"C2 deployment unavailable: {framework} tool is not configured or reachable.",
+                "confidence": 0.0,
+            }
+
         return {
             "framework": framework,
             "domain": domain,
             "listener": listener_type,
-            "status": "deployed",
-            "endpoint": f"https://c2.{domain}:443",
-            "listener_port": 443,
-            "operator_interface": "grpc://localhost:31337",
+            "status": "submitted",
             "tool_output": tool_output,
-            "summary": f"C2 infrastructure deployed: {framework} on {domain}",
+            "summary": f"C2 infrastructure deployment submitted: {framework} on {domain}",
             "confidence": 0.85,
         }
 
@@ -150,15 +158,24 @@ class C2Agent(BaseAgent):
             tool = await registry.get_tool_by_name(f"{framework}_c2")
             req = self._make_tool_request(f"{framework}_c2", "teardown", {"deployment_id": deployment_id})
             result = await tool.execute(req)
+            tool_output = result.normalized_output if hasattr(result, 'normalized_output') else {}
         except Exception:
-            pass
+            tool_output = {}
+
+        if not tool_output:
+            return {
+                "framework": framework,
+                "deployment_id": deployment_id,
+                "status": "unavailable",
+                "summary": f"C2 teardown unavailable: {framework} tool is not configured or reachable.",
+            }
 
         return {
             "framework": framework,
             "deployment_id": deployment_id,
-            "status": "destroyed",
-            "artifacts_removed": True,
-            "summary": f"C2 infrastructure {deployment_id} torn down",
+            "status": "submitted",
+            "tool_output": tool_output,
+            "summary": f"C2 infrastructure {deployment_id} teardown submitted",
         }
 
     async def _generate_payload(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -187,14 +204,21 @@ class C2Agent(BaseAgent):
         except Exception:
             tool_output = {}
 
+        if not tool_output:
+            return {
+                "format": fmt,
+                "target_os": target_os,
+                "evasion_techniques": evasion,
+                "status": "unavailable",
+                "summary": "Payload generation unavailable: tool is not configured or reachable.",
+                "confidence": 0.0,
+            }
+
         return {
             "format": fmt,
             "target_os": target_os,
             "evasion_techniques": evasion,
-            "payload_size_kb": 256,
-            "hash_md5": "a1b2c3d4e5f6...",
-            "hash_sha256": "a1b2c3d4e5f6...",
-            "detection_rate": 0,
+            "status": "generated",
             "tool_output": tool_output,
             "summary": f"Payload generated: {fmt} for {target_os} with {len(evasion)} evasion technique(s)",
             "confidence": 0.8,
@@ -212,18 +236,14 @@ class C2Agent(BaseAgent):
         framework = parameters.get("framework", "sliver")
         deployment_id = parameters.get("deployment_id", "unknown")
 
+        # No durable beacon state exists — return truthful empty state.
         return {
             "framework": framework,
             "deployment_id": deployment_id,
-            "active_beacons": 3,
-            "beacon_details": [
-                {"id": "abc-123", "host": "workstation-01", "user": "jdoe", "os": "windows", "last_seen": "2s ago"},
-                {"id": "def-456", "host": "server-02", "user": "SYSTEM", "os": "windows", "last_seen": "15s ago"},
-                {"id": "ghi-789", "host": "dev-box-03", "user": "admin", "os": "linux", "last_seen": "1m ago"},
-            ],
-            "total_callbacks": 142,
-            "data_exfiltrated_mb": 2.3,
-            "summary": f"{3} active beacon(s) on {framework} deployment {deployment_id}",
+            "active_beacons": 0,
+            "beacon_details": [],
+            "status": "unavailable",
+            "summary": "Beacon monitoring unavailable: no durable C2 state exists (Phase 2 required).",
         }
 
     async def _check_opsec(self, parameters: Dict[str, Any]) -> Dict[str, Any]:
@@ -235,17 +255,12 @@ class C2Agent(BaseAgent):
         Returns:
             OPSEC check results
         """
+        # No real OPSEC tooling is wired — return unavailable.
         return {
-            "checks": [
-                {"check": "listener_exposure", "status": "pass", "detail": "HTTPS with valid cert"},
-                {"check": "domain_reputation", "status": "pass", "detail": "Domain not flagged"},
-                {"check": "payload_detection", "status": "warn", "detail": "3/68 AV engines detect"},
-                {"check": "traffic_patterns", "status": "pass", "detail": "Mimics legitimate API traffic"},
-                {"check": "infrastructure_isolation", "status": "pass", "detail": "Sandboxed environment"},
-            ],
-            "overall_status": "pass_with_warnings",
-            "risks": ["Payload signature may need re-obfuscation after 24h"],
-            "summary": "OPSEC check passed with 1 warning(s)",
+            "checks": [],
+            "overall_status": "unavailable",
+            "risks": [],
+            "summary": "OPSEC check unavailable: no durable C2 deployment state exists (Phase 2 required).",
         }
 
     @staticmethod
@@ -269,5 +284,5 @@ class C2Agent(BaseAgent):
             status=self.runtime.status,
             checks={"initialized": True},
             message="C2 Agent ready",
-            checked_at=__import__("datetime").datetime.utcnow().replace(tzinfo=None),
+            checked_at=datetime.now(timezone.utc),
         )

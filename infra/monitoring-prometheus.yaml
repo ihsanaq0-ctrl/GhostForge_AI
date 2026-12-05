@@ -53,19 +53,12 @@ scrape_configs:
         regex: '([^:]+)(?::\d+)?'
         replacement: '${1}'
 
-  # API Server metrics
+  # API Server & integrated Agent/Platform metrics (FastAPI /metrics on port 8000)
   - job_name: 'api'
     metrics_path: '/metrics'
     static_configs:
-      - targets: ['localhost:5000']
+      - targets: ['backend:8000']
     scrape_interval: 5s
-
-  # Agent metrics
-  - job_name: 'agents'
-    metrics_path: '/metrics'
-    static_configs:
-      - targets: ['localhost:5001']
-    scrape_interval: 10s
 
   # Nginx metrics (requires nginx_exporter)
   - job_name: 'nginx'

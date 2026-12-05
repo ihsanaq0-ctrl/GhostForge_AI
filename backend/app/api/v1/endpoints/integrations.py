@@ -13,7 +13,9 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi import status as http_status
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.schemas.integration import (
     IntegrationExecuteRequest,
     IntegrationExecuteResponse,
@@ -23,7 +25,15 @@ from app.schemas.integration import (
     NotificationRequest,
     NotificationResponse,
 )
-from app.dependencies.auth import get_current_user
+from app.dependencies import get_auth_context, get_db, require_permission
+from app.dependencies.auth import AuthContext
+
+_UNSAFE_INTEGRATION_TOOLS = frozenset({
+    "deployer", "docker_deployer", "metasploit", "sliver", "gophish", "red_team",
+})
+_ROE_REQUIRED_TOOLS = frozenset({
+    "nmap", "nuclei", "red_team", "metasploit", "sliver", "gophish",
+})
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +61,7 @@ async def _get_integration_tools() -> Dict[str, Any]:
 
 @router.get("", response_model=IntegrationListResponse)
 async def list_integrations(
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("integrations:view")),
 ) -> IntegrationListResponse:
     """List all registered integration tools with their health status.
 
@@ -90,7 +100,7 @@ async def list_integrations(
 @router.get("/{name}/health", response_model=IntegrationHealthResponse)
 async def integration_health(
     name: str,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("integrations:view")),
 ) -> IntegrationHealthResponse:
     """Get detailed health check for a specific integration.
 
@@ -127,7 +137,8 @@ async def integration_health(
 async def execute_integration(
     name: str,
     request: IntegrationExecuteRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("integrations:execute")),
+    db: AsyncSession = Depends(get_db),
 ) -> IntegrationExecuteResponse:
     """Execute an action on an integration tool.
 
@@ -140,6 +151,37 @@ async def execute_integration(
     """
     from app.tools.base.models import ToolExecutionRequest
     from app.tools.registry.registry import ToolRegistry
+
+    tool_key = name.strip().lower()
+    if tool_key in _UNSAFE_INTEGRATION_TOOLS and not settings.UNSAFE_FEATURES_ENABLED:
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail=f"Tool '{name}' is disabled until UNSAFE_FEATURES_ENABLED is true.",
+        )
+
+    if tool_key in _ROE_REQUIRED_TOOLS:
+        target = request.parameters.get("target") or request.parameters.get("host") or request.parameters.get("ip")
+        if not target:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail=f"Target is required for Rules of Engagement check on '{name}'.",
+            )
+        from app.repositories.rules_of_engagement import RuleOfEngagementRepository
+
+        roe_repo = RuleOfEngagementRepository(db)
+        try:
+            approved = await roe_repo.is_target_approved(int(ctx.organization_id), str(target))
+        except Exception as e:
+            logger.error(f"RoE check failed for integration '{name}' on target '{target}': {e}")
+            raise HTTPException(
+                status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rules of Engagement verification unavailable.",
+            )
+        if not approved:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN,
+                detail=f"Target '{target}' is not approved in the organization's Rules of Engagement.",
+            )
 
     try:
         registry = await ToolRegistry.get_instance()
@@ -154,7 +196,7 @@ async def execute_integration(
         tool_name=name,
         action=request.action,
         parameters=request.parameters,
-        user_id=current_user.get("sub"),
+        user_id=str(ctx.user_id),
     )
 
     result = await tool.execute(exec_request)
@@ -172,7 +214,7 @@ async def execute_integration(
 @router.post("/notify", response_model=NotificationResponse)
 async def send_notification(
     request: NotificationRequest,
-    current_user: dict = Depends(get_current_user),
+    ctx: AuthContext = Depends(require_permission("integrations:execute")),
 ) -> NotificationResponse:
     """Send a notification via Slack or email.
 
@@ -215,7 +257,7 @@ async def send_notification(
             "body": request.body,
             "severity": request.severity,
         },
-        user_id=current_user.get("sub"),
+        user_id=str(ctx.user_id),
     )
 
     result = await tool.execute(exec_request)

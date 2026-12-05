@@ -44,6 +44,7 @@ class AbstractExperienceStore(ABC):
         error_message: Optional[str] = None,
         findings_summary: Optional[str] = None,
         recommendation_count: int = 0,
+        organization_id: Optional[int] = None,
     ) -> Any:
         """Record an orchestration outcome."""
         ...
@@ -55,13 +56,14 @@ class AbstractExperienceStore(ABC):
         feedback_type: str,
         score: float,
         notes: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> Any:
         """Record analyst feedback on a past decision."""
         ...
 
     @abstractmethod
     async def get_experience_by_decision(
-        self, decision_id: str
+        self, decision_id: str, organization_id: Optional[int] = None
     ) -> Optional[Any]:
         """Look up an experience by decision_id."""
         ...
@@ -73,27 +75,32 @@ class AbstractExperienceStore(ABC):
         limit: int = 50,
         offset: int = 0,
         has_feedback: Optional[bool] = None,
+        organization_id: Optional[int] = None,
     ) -> Tuple[List[Any], int]:
         """Query experiences with optional filters."""
         ...
 
     @abstractmethod
-    async def get_success_rate(self, task_type: str) -> Optional[float]:
+    async def get_success_rate(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Optional[float]:
         """Get success rate for a task type."""
         ...
 
     @abstractmethod
-    async def get_analytics(self) -> Dict[str, Any]:
+    async def get_analytics(self, organization_id: Optional[int] = None) -> Dict[str, Any]:
         """Get aggregate analytics across all task types."""
         ...
 
     @abstractmethod
-    async def get_learning_stats(self, task_type: str) -> Dict[str, Any]:
+    async def get_learning_stats(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Dict[str, Any]:
         """Get learning stats for a specific task type."""
         ...
 
     @abstractmethod
-    async def get_feedback_count(self) -> int:
+    async def get_feedback_count(self, organization_id: Optional[int] = None) -> int:
         """Get total number of experiences with feedback."""
         ...
 
@@ -125,6 +132,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
         error_message: Optional[str] = None,
         findings_summary: Optional[str] = None,
         recommendation_count: int = 0,
+        organization_id: Optional[int] = None,
     ) -> ExperienceRecordModel:
         async with AsyncSessionLocal() as session:
             # Check for duplicate decision_id — update if exists
@@ -135,6 +143,14 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
             existing = result.scalar_one_or_none()
 
             if existing is not None:
+                if (
+                    organization_id is not None
+                    and existing.organization_id is not None
+                    and existing.organization_id != organization_id
+                ):
+                    raise ValueError(f"Decision {decision_id} belongs to another organization")
+                if existing.organization_id is None and organization_id is not None:
+                    existing.organization_id = organization_id
                 existing.success = success
                 existing.confidence_score = confidence_score
                 existing.execution_time_ms = execution_time_ms
@@ -150,6 +166,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                 return existing
 
             record = ExperienceRecordModel(
+                organization_id=organization_id,
                 task_id=task_id,
                 decision_id=decision_id,
                 plan_id=plan_id,
@@ -184,6 +201,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
         feedback_type: str,
         score: float,
         notes: Optional[str] = None,
+        organization_id: Optional[int] = None,
     ) -> ExperienceRecordModel:
         if feedback_type not in ("helpful", "incorrect", "correction"):
             raise ValueError(
@@ -194,9 +212,10 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
             raise ValueError(f"Score must be between -1.0 and 1.0, got {score}")
 
         async with AsyncSessionLocal() as session:
-            stmt = select(ExperienceRecordModel).where(
-                ExperienceRecordModel.decision_id == decision_id
-            )
+            conditions = [ExperienceRecordModel.decision_id == decision_id]
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
+            stmt = select(ExperienceRecordModel).where(*conditions)
             result = await session.execute(stmt)
             record = result.scalar_one_or_none()
 
@@ -222,12 +241,13 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
             return record
 
     async def get_experience_by_decision(
-        self, decision_id: str
+        self, decision_id: str, organization_id: Optional[int] = None
     ) -> Optional[ExperienceRecordModel]:
         async with AsyncSessionLocal() as session:
-            stmt = select(ExperienceRecordModel).where(
-                ExperienceRecordModel.decision_id == decision_id
-            )
+            conditions = [ExperienceRecordModel.decision_id == decision_id]
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
+            stmt = select(ExperienceRecordModel).where(*conditions)
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
 
@@ -237,6 +257,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
         limit: int = 50,
         offset: int = 0,
         has_feedback: Optional[bool] = None,
+        organization_id: Optional[int] = None,
     ) -> Tuple[List[ExperienceRecordModel], int]:
         async with AsyncSessionLocal() as session:
             # Build base query
@@ -244,6 +265,8 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
 
             # Apply filters
             conditions = []
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
             if task_type:
                 conditions.append(ExperienceRecordModel.task_type == task_type)
             if has_feedback is not None:
@@ -269,8 +292,13 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
 
             return records, total
 
-    async def get_success_rate(self, task_type: str) -> Optional[float]:
+    async def get_success_rate(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Optional[float]:
         async with AsyncSessionLocal() as session:
+            conditions = [ExperienceRecordModel.task_type == task_type]
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
             stmt = (
                 select(
                     func.count().label("total"),
@@ -278,7 +306,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                         func.cast(ExperienceRecordModel.success, sa.Integer)
                     ).label("successes"),
                 )
-                .where(ExperienceRecordModel.task_type == task_type)
+                .where(*conditions)
             )
             result = await session.execute(stmt)
             row = result.one_or_none()
@@ -288,10 +316,15 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
 
             return row.successes / row.total
 
-    async def get_analytics(self) -> Dict[str, Any]:
+    async def get_analytics(self, organization_id: Optional[int] = None) -> Dict[str, Any]:
         async with AsyncSessionLocal() as session:
+            org_filter = (
+                [ExperienceRecordModel.organization_id == organization_id]
+                if organization_id is not None
+                else []
+            )
             # Total records
-            total_stmt = select(func.count()).select_from(ExperienceRecordModel)
+            total_stmt = select(func.count()).select_from(ExperienceRecordModel).where(*org_filter)
             total_result = await session.execute(total_stmt)
             total = total_result.scalar() or 0
 
@@ -311,7 +344,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                 func.sum(
                     func.cast(~ExperienceRecordModel.success, sa.Integer)
                 ).label("failures"),
-            ).select_from(ExperienceRecordModel)
+            ).select_from(ExperienceRecordModel).where(*org_filter)
             stats_result = await session.execute(stats_stmt)
             stats_row = stats_result.one()
             successes = stats_row.successes or 0
@@ -333,6 +366,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                     func.sum(func.cast(ExperienceRecordModel.has_feedback, sa.Integer)).label("feedback_count"),
                     func.avg(ExperienceRecordModel.feedback_score).label("avg_feedback_score"),
                 )
+                .where(*org_filter)
                 .group_by(ExperienceRecordModel.task_type)
             )
             type_result = await session.execute(type_stmt)
@@ -356,7 +390,7 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                     ExperienceRecordModel.feedback_type,
                     func.count().label("count"),
                 )
-                .where(ExperienceRecordModel.has_feedback == True)
+                .where(ExperienceRecordModel.has_feedback == True, *org_filter)
                 .group_by(ExperienceRecordModel.feedback_type)
             )
             feedback_result = await session.execute(feedback_stmt)
@@ -374,11 +408,16 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
                 "by_feedback_type": by_feedback,
             }
 
-    async def get_learning_stats(self, task_type: str) -> Dict[str, Any]:
+    async def get_learning_stats(
+        self, task_type: str, organization_id: Optional[int] = None
+    ) -> Dict[str, Any]:
         async with AsyncSessionLocal() as session:
+            conditions = [ExperienceRecordModel.task_type == task_type]
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
             stmt = (
                 select(ExperienceRecordModel)
-                .where(ExperienceRecordModel.task_type == task_type)
+                .where(*conditions)
                 .order_by(ExperienceRecordModel.created_at.asc())
             )
             result = await session.execute(stmt)
@@ -425,12 +464,15 @@ class PostgreSQLExperienceStore(AbstractExperienceStore):
             "trend": trend,
         }
 
-    async def get_feedback_count(self) -> int:
+    async def get_feedback_count(self, organization_id: Optional[int] = None) -> int:
         async with AsyncSessionLocal() as session:
+            conditions = [ExperienceRecordModel.has_feedback == True]
+            if organization_id is not None:
+                conditions.append(ExperienceRecordModel.organization_id == organization_id)
             stmt = (
                 select(func.count())
                 .select_from(ExperienceRecordModel)
-                .where(ExperienceRecordModel.has_feedback == True)
+                .where(*conditions)
             )
             result = await session.execute(stmt)
             return result.scalar() or 0

@@ -21,18 +21,20 @@ class CaseRepository(BaseRepository):
         """Initialize CaseRepository."""
         super().__init__(session, Case)
 
-    async def get_with_details(self, case_id: int) -> Optional[Case]:
+    async def get_with_details(self, case_id: int, organization_id: int) -> Optional[Case]:
         """
         Get case with all related data eagerly loaded.
 
         Args:
             case_id: Case ID
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Case with joined relationships
         """
         stmt = select(self.model).where(
-            self.model.id == case_id
+            self.model.id == case_id,
+            self.model.organization_id == organization_id,
         ).options(
             joinedload(self.model.alerts),
             joinedload(self.model.notes),
@@ -45,11 +47,11 @@ class CaseRepository(BaseRepository):
 
     async def list_cases(
         self,
+        organization_id: int,
         status: Optional[CaseStatus] = None,
         severity: Optional[CaseSeverity] = None,
         assigned_to: Optional[int] = None,
         created_by: Optional[int] = None,
-        organization_id: Optional[int] = None,
         search: Optional[str] = None,
         page: int = 1,
         limit: int = 50,
@@ -58,11 +60,11 @@ class CaseRepository(BaseRepository):
         List cases with filtering and pagination.
 
         Args:
+            organization_id: Organization ID for tenant isolation
             status: Filter by status
             severity: Filter by severity
             assigned_to: Filter by assignee
             created_by: Filter by creator
-            organization_id: Filter by organization
             search: Search in title and description
             page: Page number (1-indexed)
             limit: Items per page
@@ -71,7 +73,10 @@ class CaseRepository(BaseRepository):
             Tuple of (cases, total_count)
         """
         # Build filter conditions
-        conditions = [self.model.deleted_at.is_(None)]
+        conditions = [
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        ]
 
         if status:
             conditions.append(self.model.status == status)
@@ -81,8 +86,6 @@ class CaseRepository(BaseRepository):
             conditions.append(self.model.assigned_to == assigned_to)
         if created_by is not None:
             conditions.append(self.model.created_by == created_by)
-        if organization_id is not None:
-            conditions.append(self.model.organization_id == organization_id)
         if search:
             search_pattern = f"%{search}%"
             conditions.append(
@@ -117,6 +120,7 @@ class CaseRepository(BaseRepository):
         self,
         case_id: int,
         new_status: CaseStatus,
+        organization_id: int,
     ) -> Optional[Case]:
         """
         Update case status.
@@ -128,7 +132,7 @@ class CaseRepository(BaseRepository):
         Returns:
             Updated case with eager-loaded relationships
         """
-        case = await self.read(case_id)
+        case = await self.get_with_details(case_id, organization_id)
         if not case:
             return None
 
@@ -141,21 +145,29 @@ class CaseRepository(BaseRepository):
             extra={"case_id": case_id, "status": new_status.value},
         )
 
-        return await self.get_with_details(case_id)
+        return await self.get_with_details(case_id, organization_id)
 
-    async def get_stats(self) -> dict:
+    async def get_stats(self, organization_id: int) -> dict:
         """
         Get case statistics.
+
+        Args:
+            organization_id: Organization ID for tenant isolation
 
         Returns:
             Dict with count by status and severity
         """
+        base = [
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        ]
+
         # Count by status
         status_stmt = select(
             self.model.status,
             func.count(self.model.id).label("count"),
         ).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.status)
 
         status_result = await self.session.execute(status_stmt)
@@ -166,15 +178,14 @@ class CaseRepository(BaseRepository):
             self.model.severity,
             func.count(self.model.id).label("count"),
         ).where(
-            self.model.deleted_at.is_(None)
+            *base
         ).group_by(self.model.severity)
 
         severity_result = await self.session.execute(severity_stmt)
         severity_counts = dict(severity_result.all())
 
         # Active cases count
-        active_conditions = [
-            self.model.deleted_at.is_(None),
+        active_conditions = base + [
             self.model.status.in_([CaseStatus.NEW, CaseStatus.INVESTIGATING, CaseStatus.CONTAINED]),
         ]
         active_stmt = select(func.count(self.model.id)).where(and_(*active_conditions))
@@ -182,7 +193,10 @@ class CaseRepository(BaseRepository):
         active_count = active_result.scalar() or 0
 
         # Total count
-        total_stmt = select(func.count(self.model.id)).where(self.model.deleted_at.is_(None))
+        total_stmt = select(func.count(self.model.id)).where(
+            self.model.deleted_at.is_(None),
+            self.model.organization_id == organization_id,
+        )
         total_result = await self.session.execute(total_stmt)
         total_count = total_result.scalar() or 0
 

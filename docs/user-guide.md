@@ -32,8 +32,8 @@ https://your-server/
 Enter your email and password. If you're a new user, contact your organization
 admin to create an account. The default admin credentials (if enabled) are:
 
-- **Email:** `admin@ghostforge.io`
-- **Password:** `admin123!`
+Email: admin@test.com
+Password: TestPass123!
 
 > **⚠️ Security:** Change the default admin password immediately after first
 > login. The demo credentials mode is controlled by the

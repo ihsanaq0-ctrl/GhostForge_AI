@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for the Tool Manager system."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 
@@ -37,7 +37,7 @@ class ToolMetadata(BaseModel):
         default=300, ge=1, le=3600, description="Default timeout in seconds"
     )
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None),
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         description="Creation timestamp (UTC)",
     )
     tags: List[str] = Field(default_factory=list, description="Tags for categorization")
@@ -58,7 +58,7 @@ class ToolRuntimeState(BaseModel):
     tool_id: UUID = Field(description="Tool ID")
     status: ToolStatus = Field(default=ToolStatus.INITIALIZING, description="Current status")
     last_heartbeat: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None),
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         description="Last heartbeat timestamp",
     )
     active_execution_id: Optional[str] = Field(default=None, description="Currently executing task")
@@ -90,6 +90,14 @@ class ToolExecutionRequest(BaseModel):
         default=300, ge=1, le=3600, description="Per-request timeout override"
     )
     metadata: Dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
+
+    @field_validator("user_id", "organization_id", mode="before")
+    @classmethod
+    def _coerce_ids_to_str(cls, v):
+        """Accept int/UUID user and org IDs from auth contexts."""
+        if v is None or isinstance(v, str):
+            return v
+        return str(v)
 
 
 class ToolExecutionResult(BaseModel):

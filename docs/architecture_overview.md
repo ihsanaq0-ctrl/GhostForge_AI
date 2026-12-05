@@ -168,7 +168,7 @@ Backend responsibilities:
 
 ## 5. AI Agent Layer
 
-LangGraph should coordinate stateful workflows. CrewAI can be used for specialized role-based agents where it adds value.
+Roadmap: LangGraph is under evaluation for future stateful workflow coordination. CrewAI is under evaluation for future specialized role-based agents. The current implementation uses a custom BaseAgent → AgentRegistry → Orchestrator pattern.
 
 Initial agents:
 

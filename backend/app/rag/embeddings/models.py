@@ -1,6 +1,6 @@
 """Pydantic v2 schemas for embedding operations."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 from uuid import UUID, uuid4
 
@@ -16,7 +16,7 @@ class EmbeddingMetadata(BaseModel):
     model_name: str = Field(description="Model used (e.g., BAAI/bge-small-en-v1.5)")
     dimension: int = Field(description="Vector dimension")
     created_at: datetime = Field(
-        default_factory=lambda: datetime.utcnow().replace(tzinfo=None),
+        default_factory=lambda: datetime.now(timezone.utc).replace(tzinfo=None),
         description="Creation timestamp (UTC)",
     )
 

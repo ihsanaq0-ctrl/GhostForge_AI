@@ -15,12 +15,14 @@ export default function C2Page() {
   // Deploy form state
   const [showDeploy, setShowDeploy] = useState(false);
   const [framework, setFramework] = useState('sliver');
+  const [deployHost, setDeployHost] = useState('0.0.0.0');
+  const [deployPort, setDeployPort] = useState('8443');
   const [deployDomain, setDeployDomain] = useState('');
+  const [approvalId, setApprovalId] = useState('');
   const [deploying, setDeploying] = useState(false);
   const [deployResult, setDeployResult] = useState<string | null>(null);
 
   // Teardown state
-  const [teardownId, setTeardownId] = useState('');
   const [tearingDown, setTearingDown] = useState(false);
 
   const fetchBeacons = () => {
@@ -36,12 +38,19 @@ export default function C2Page() {
   const handleDeploy = async () => {
     setDeploying(true);
     setDeployResult(null);
+    setError(null);
     try {
-      const params: Record<string, any> = { framework };
-      if (deployDomain.trim()) params.domain = deployDomain.trim();
-      const data = await api.post('/api/v1/red-team/c2/deploy', params);
+      const payload: Record<string, any> = {
+        listener_type: framework,
+        host: deployHost.trim() || '0.0.0.0',
+        port: Number(deployPort) || 8443,
+        options: deployDomain.trim() ? { domain: deployDomain.trim() } : {},
+      };
+      if (approvalId.trim()) {
+        payload.approval_id = Number(approvalId.trim());
+      }
+      const data = await api.post('/api/v1/red-team/c2/deploy', payload);
       setDeployResult(typeof data.output === 'string' ? data.output : JSON.stringify(data, null, 2));
-      setTeardownId(framework);
       fetchBeacons();
     } catch (err: any) {
       setDeployResult(`Error: ${err.message}`);
@@ -49,21 +58,29 @@ export default function C2Page() {
     setDeploying(false);
   };
 
-  const handleTeardown = async () => {
+  const handleTeardown = async (deploymentId?: number) => {
     setTearingDown(true);
+    setError(null);
     try {
-      const params: Record<string, any> = { framework };
-      if (teardownId.trim()) params.deployment_id = teardownId.trim();
-      await api.post('/api/v1/red-team/c2/teardown', params);
+      const targetIds = deploymentId
+        ? [deploymentId]
+        : beacons.map((b) => Number(b.deployment_id ?? b.id)).filter((id) => !Number.isNaN(id));
+      await Promise.all(
+        targetIds.map((id) => api.post('/api/v1/red-team/c2/teardown', { deployment_id: id }))
+      );
       fetchBeacons();
-    } catch {
-      // Silently handle — beacons refresh will show current state
+    } catch (err: any) {
+      setError(err.message || 'Failed to teardown deployment');
     }
     setTearingDown(false);
   };
 
   return (
     <div className="container py-8 space-y-6">
+      <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 text-amber-800 text-sm">
+        ⏳ <strong>Coming Soon:</strong> C2 framework integrations (Sliver, Metasploit) are on the
+        roadmap but not yet implemented. The UI below shows the planned interface.
+      </div>
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold text-cyberdark-900">C2 Operations</h1>
@@ -84,20 +101,37 @@ export default function C2Page() {
         <Card>
           <CardContent className="space-y-4">
             <h2 className="text-lg font-semibold text-cyberdark-900">Deploy C2 Infrastructure</h2>
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div>
-                <label className="block text-sm font-medium text-cyberdark-700 mb-1">Framework</label>
-                <select value={framework} onChange={(e) => setFramework(e.target.value)}
+                <label htmlFor="c2-framework" className="block text-sm font-medium text-cyberdark-700 mb-1">Listener Type</label>
+                <select id="c2-framework" value={framework} onChange={(e) => setFramework(e.target.value)}
                   className="w-full rounded-lg border border-cyberdark-300 px-3 py-2 text-sm">
                   <option value="sliver">Sliver</option>
                   <option value="metasploit">Metasploit</option>
-                  <option value="cobaltstrike">Cobalt Strike</option>
+                  <option value="https">HTTPS</option>
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-cyberdark-700 mb-1">Domain (optional)</label>
-                <input type="text" value={deployDomain} onChange={(e) => setDeployDomain(e.target.value)}
+                <label htmlFor="c2-host" className="block text-sm font-medium text-cyberdark-700 mb-1">Bind Host / Target</label>
+                <input id="c2-host" type="text" value={deployHost} onChange={(e) => setDeployHost(e.target.value)}
+                  placeholder="0.0.0.0"
+                  className="w-full rounded-lg border border-cyberdark-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="c2-port" className="block text-sm font-medium text-cyberdark-700 mb-1">Port</label>
+                <input id="c2-port" type="number" min={1} max={65535} value={deployPort} onChange={(e) => setDeployPort(e.target.value)}
+                  className="w-full rounded-lg border border-cyberdark-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="c2-domain" className="block text-sm font-medium text-cyberdark-700 mb-1">Domain (optional)</label>
+                <input id="c2-domain" type="text" value={deployDomain} onChange={(e) => setDeployDomain(e.target.value)}
                   placeholder="c2.example.com"
+                  className="w-full rounded-lg border border-cyberdark-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label htmlFor="c2-approval" className="block text-sm font-medium text-cyberdark-700 mb-1">Approval ID (optional)</label>
+                <input id="c2-approval" type="number" value={approvalId} onChange={(e) => setApprovalId(e.target.value)}
+                  placeholder="Approved request ID"
                   className="w-full rounded-lg border border-cyberdark-300 px-3 py-2 text-sm" />
               </div>
               <div className="flex items-end">
@@ -135,7 +169,19 @@ export default function C2Page() {
                   <p className="font-medium text-cyberdark-900">{b.hostname || b.id || `Beacon ${i+1}`}</p>
                   <p className="text-sm text-cyberdark-500">{b.address || ''}</p>
                 </div>
-                <Badge variant={b.status === 'active' ? 'success' : 'warning'}>{b.status || 'unknown'}</Badge>
+                <div className="flex items-center gap-2">
+                  <Badge variant={b.status === 'active' ? 'success' : 'warning'}>{b.status || 'unknown'}</Badge>
+                  {(b.deployment_id ?? b.id) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={tearingDown}
+                      onClick={() => handleTeardown(Number(b.deployment_id ?? b.id))}
+                    >
+                      Teardown
+                    </Button>
+                  )}
+                </div>
               </CardContent>
             </Card>
           ))}
@@ -160,7 +206,7 @@ export default function C2Page() {
               <p className="font-medium text-cyberdark-900">Teardown Infrastructure</p>
               <p className="text-sm text-cyberdark-500">Remove deployed C2 servers and clean up</p>
             </div>
-            <Button variant="danger" size="sm" isLoading={tearingDown} onClick={handleTeardown}>
+            <Button variant="danger" size="sm" isLoading={tearingDown} onClick={() => handleTeardown()}>
               Teardown All
             </Button>
           </CardContent>

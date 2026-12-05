@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Button from '@/components/Button';
@@ -8,7 +8,13 @@ import Card, { CardContent, CardHeader } from '@/components/Card';
 import { api } from '@/lib/api';
 import { APP_NAME } from '@/lib/constants';
 
-export default function ResetPasswordPage() {
+
+/**
+ * Inner form component that uses useSearchParams().
+ * Extracted below a Suspense boundary to satisfy Next.js App Router
+ * prerendering requirements (useSearchParams requires Suspense).
+ */
+function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const token = searchParams.get('token') || '';
 
@@ -89,8 +95,9 @@ export default function ResetPasswordPage() {
                 )}
 
                 <div>
-                  <label className="block text-sm font-medium text-cyberdark-700 mb-1">New Password</label>
+                  <label htmlFor="reset-new-password" className="block text-sm font-medium text-cyberdark-700 mb-1">New Password</label>
                   <input
+                    id="reset-new-password"
                     type="password"
                     value={form.password}
                     onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
@@ -100,8 +107,9 @@ export default function ResetPasswordPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-cyberdark-700 mb-1">Confirm Password</label>
+                  <label htmlFor="reset-confirm-password" className="block text-sm font-medium text-cyberdark-700 mb-1">Confirm Password</label>
                   <input
+                    id="reset-confirm-password"
                     type="password"
                     value={form.confirmPassword}
                     onChange={(e) => setForm((p) => ({ ...p, confirmPassword: e.target.value }))}
@@ -125,5 +133,46 @@ export default function ResetPasswordPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+
+/**
+ * Skeleton shown while useSearchParams suspends during prerendering.
+ */
+function ResetPasswordSkeleton() {
+  return (
+    <div className="flex min-h-[calc(100vh-10rem)] items-center justify-center bg-gradient-to-b from-ghostforge-50 to-white px-4">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <div className="text-center">
+            <div className="text-4xl mb-2">🔑</div>
+            <h1 className="text-2xl font-bold text-cyberdark-900">{APP_NAME}</h1>
+            <p className="mt-1 text-sm text-cyberdark-500">Loading…</p>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="animate-pulse space-y-4">
+            <div className="h-4 bg-cyberdark-100 rounded w-3/4" />
+            <div className="h-10 bg-cyberdark-100 rounded" />
+            <div className="h-10 bg-cyberdark-100 rounded" />
+            <div className="h-10 bg-cyberdark-100 rounded" />
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+
+/**
+ * Page component wraps the form in Suspense to satisfy Next.js
+ * App Router static prerendering for useSearchParams().
+ */
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={<ResetPasswordSkeleton />}>
+      <ResetPasswordForm />
+    </Suspense>
   );
 }

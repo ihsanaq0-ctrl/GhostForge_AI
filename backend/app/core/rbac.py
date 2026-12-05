@@ -1,5 +1,6 @@
 """RBAC and authorization utilities."""
 
+import json
 import logging
 from typing import Optional, Set, List
 from datetime import datetime
@@ -7,7 +8,9 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, join, and_
 
+from app.core.redis import get_redis_client, mark_redis_unavailable
 from app.models import User, Organization, OrganizationMember, OrganizationRole, Permission, Role
+from app.models.role import role_permission_association
 from app.repositories.role import RoleRepository, PermissionRepository
 
 logger = logging.getLogger(__name__)
@@ -26,9 +29,9 @@ class RBACManager:
         Get all permissions for a user in an organization.
 
         Query flow:
-        - Get user's organization membership
-        - Get user's role in that org
-        - Aggregate all permissions from that role
+        - Try Redis cache first (30-minute TTL)
+        - Fall back to DB query
+        - Cache result in Redis for subsequent calls
 
         Args:
             session: Database session
@@ -38,34 +41,125 @@ class RBACManager:
         Returns:
             Set of permission names (e.g., {"alerts:read", "projects:create"})
         """
+        cache_key = f"rbac:perm:{user_id}:{organization_id}"
+
+        # Try Redis cache first (skip write too if Redis just failed)
+        redis_ok = True
         try:
-            # Query: OrganizationMember.role_id -> Role.permissions
-            stmt = select(Permission.action).join(
-                Role, Role.id == OrganizationMember.role_id
-            ).join(
-                Permission, Role.permissions.contains(Permission)
-            ).where(
-                and_(
-                    OrganizationMember.user_id == user_id,
-                    OrganizationMember.organization_id == organization_id,
+            redis = await get_redis_client()
+            if redis:
+                cached = await redis.get(cache_key)
+                if cached:
+                    permissions = set(json.loads(cached))
+                    logger.debug(
+                        f"Redis cache hit for user {user_id} in org {organization_id}: {permissions}",
+                        extra={"user_id": user_id, "org_id": organization_id, "cache_hit": True},
+                    )
+                    return permissions
+            else:
+                redis_ok = False
+        except Exception:
+            redis_ok = False
+            mark_redis_unavailable()
+
+        try:
+            # 1. Explicit DB role -> permission associations
+            stmt = (
+                select(Permission.name)
+                .join(
+                    role_permission_association,
+                    role_permission_association.c.permission_id == Permission.id,
+                )
+                .join(Role, Role.id == role_permission_association.c.role_id)
+                .join(OrganizationRole, OrganizationRole.role_id == Role.id)
+                .join(OrganizationMember, OrganizationMember.role_id == OrganizationRole.id)
+                .where(
+                    and_(
+                        OrganizationMember.user_id == user_id,
+                        OrganizationMember.organization_id == organization_id,
+                        OrganizationRole.organization_id == organization_id,
+                        OrganizationMember.deleted_at.is_(None),
+                        OrganizationRole.deleted_at.is_(None),
+                        Role.deleted_at.is_(None),
+                        Permission.deleted_at.is_(None),
+                    )
                 )
             )
-
             result = await session.execute(stmt)
-            permissions = result.scalars().all()
+            perm_set: Set[str] = set(result.scalars().all())
+
+            # 2. Built-in system role defaults when Role.is_system is True
+            role_stmt = (
+                select(Role.name, Role.is_system)
+                .join(OrganizationRole, OrganizationRole.role_id == Role.id)
+                .join(OrganizationMember, OrganizationMember.role_id == OrganizationRole.id)
+                .where(
+                    and_(
+                        OrganizationMember.user_id == user_id,
+                        OrganizationMember.organization_id == organization_id,
+                        OrganizationRole.organization_id == organization_id,
+                        OrganizationMember.deleted_at.is_(None),
+                        OrganizationRole.deleted_at.is_(None),
+                        Role.deleted_at.is_(None),
+                    )
+                )
+            )
+            for role_name, is_system in (await session.execute(role_stmt)).all():
+                if is_system and role_name in SYSTEM_ROLES:
+                    perm_set |= set(SYSTEM_ROLES[role_name]["permissions"])
 
             logger.debug(
-                f"User {user_id} in org {organization_id} has permissions: {permissions}",
+                f"User {user_id} in org {organization_id} has permissions: {perm_set}",
                 extra={"user_id": user_id, "org_id": organization_id},
             )
 
-            return set(permissions) if permissions else set()
+            # Cache the result (30-minute TTL)
+            if perm_set and redis_ok:
+                try:
+                    redis = await get_redis_client()
+                    if redis:
+                        await redis.setex(cache_key, 1800, json.dumps(list(perm_set)))
+                        logger.debug(
+                            f"Cached permissions for user {user_id} in org {organization_id}",
+                            extra={"user_id": user_id, "org_id": organization_id, "cache_ttl": 1800},
+                        )
+                except Exception:
+                    mark_redis_unavailable()
+
+            return perm_set
         except Exception as e:
             logger.error(
                 f"Error getting user permissions: {str(e)}",
                 extra={"user_id": user_id, "org_id": organization_id},
             )
             return set()
+
+    @staticmethod
+    async def invalidate_permission_cache(user_id: int, organization_id: int) -> None:
+        """
+        Invalidate cached permissions for a user in an organization.
+
+        Should be called whenever role assignments change for the user.
+
+        Args:
+            user_id: The user ID
+            organization_id: The organization ID
+        """
+        cache_key = f"rbac:perm:{user_id}:{organization_id}"
+        try:
+            redis = await get_redis_client()
+            if redis:
+                await redis.delete(cache_key)
+                logger.debug(
+                    f"Invalidated permission cache for user {user_id} in org {organization_id}",
+                    extra={"user_id": user_id, "org_id": organization_id},
+                )
+        except Exception:
+            mark_redis_unavailable()
+            logger.warning(
+                f"Failed to invalidate permission cache for user {user_id}",
+                extra={"user_id": user_id, "org_id": organization_id},
+            )
 
     @staticmethod
     async def check_permission(
@@ -113,8 +207,8 @@ class RBACManager:
             True if user has role, False otherwise
         """
         try:
-            # Join chain: OrganizationMember.role_id → OrganizationRole.id
-            #             → OrganizationRole.role_id → Role.id → Role.name
+            # Join chain: OrganizationMember.role_id â†’ OrganizationRole.id
+            #             â†’ OrganizationRole.role_id â†’ Role.id â†’ Role.name
             stmt = select(Role.name).join(
                 OrganizationRole, OrganizationRole.role_id == Role.id
             ).join(
@@ -123,6 +217,10 @@ class RBACManager:
                 and_(
                     OrganizationMember.user_id == user_id,
                     OrganizationMember.organization_id == organization_id,
+                    OrganizationRole.organization_id == organization_id,
+                    OrganizationMember.deleted_at.is_(None),
+                    OrganizationRole.deleted_at.is_(None),
+                    Role.deleted_at.is_(None),
                 )
             )
 
@@ -264,6 +362,7 @@ SYSTEM_ROLES = {
     "Organization Admin": {
         "description": "Organization administrator",
         "permissions": {
+            "organizations:read",
             "organizations:manage",
             "users:invite",
             "users:manage",
@@ -271,6 +370,18 @@ SYSTEM_ROLES = {
             "projects:manage",
             "roles:manage",
             "audit:view",
+            "agents:view",
+            "agents:manage",
+            "agents:execute",
+            "integrations:view",
+            "integrations:execute",
+            "simulations:create",
+            "simulations:manage",
+            "simulations:execute",
+            "reconnaissance:execute",
+            "attacks:execute",
+            "reports:create",
+            "reports:view",
         },
     },
     "SOC Manager": {
@@ -281,7 +392,12 @@ SYSTEM_ROLES = {
             "incidents:create",
             "incidents:manage",
             "agents:view",
+            "agents:execute",
+            "integrations:view",
+            "integrations:execute",
             "reports:create",
+            "reports:view",
+            "audit:view",
         },
     },
     "Security Analyst": {
@@ -290,6 +406,8 @@ SYSTEM_ROLES = {
             "alerts:read",
             "incidents:read",
             "indicators:read",
+            "agents:view",
+            "integrations:view",
             "reports:view",
         },
     },
@@ -300,6 +418,9 @@ SYSTEM_ROLES = {
             "incidents:manage",
             "forensics:execute",
             "evidence:collect",
+            "agents:view",
+            "agents:execute",
+            "integrations:view",
             "reports:create",
         },
     },
@@ -308,9 +429,13 @@ SYSTEM_ROLES = {
         "permissions": {
             "simulations:create",
             "simulations:manage",
+            "simulations:execute",
             "reconnaissance:execute",
             "attacks:execute",
+            "agents:view",
+            "agents:execute",
             "reports:create",
+            "reports:view",
         },
     },
     "Read Only": {
@@ -320,6 +445,8 @@ SYSTEM_ROLES = {
             "incidents:read",
             "reports:view",
             "audit:view",
+            "agents:view",
+            "integrations:view",
         },
     },
 }
@@ -371,6 +498,9 @@ PERMISSIONS_REGISTRY = {
     "agents:view": "View agents",
     "agents:manage": "Manage agents",
     "agents:execute": "Execute agent tasks",
+    # Integrations
+    "integrations:view": "View integrations",
+    "integrations:execute": "Execute integration actions and notifications",
     # Reports
     "reports:create": "Create reports",
     "reports:view": "View reports",

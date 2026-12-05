@@ -9,6 +9,8 @@ from app.repositories.alert import AlertRepository, AlertNoteRepository, AlertMi
 from app.repositories.case import CaseRepository, CaseAlertRepository, CaseNoteRepository, CaseTimelineRepository, CaseEvidenceRepository
 from app.repositories.ioc import IOCRepository, IOCRelationshipRepository, ThreatFeedRepository
 from app.repositories.approval import ApprovalRequestRepository, ApprovalVoteRepository, ApprovalWorkflowRepository
+from app.repositories.rules_of_engagement import RuleOfEngagementRepository
+from app.repositories.report import AfterActionReportRepository
 
 __all__ = [
     "BaseRepository",
@@ -32,4 +34,6 @@ __all__ = [
     "ApprovalRequestRepository",
     "ApprovalVoteRepository",
     "ApprovalWorkflowRepository",
+    "RuleOfEngagementRepository",
+    "AfterActionReportRepository",
 ]
