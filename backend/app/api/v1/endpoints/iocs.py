@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Depends, Query, status
 from app.dependencies.auth import AuthContext
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import cached
+from app.core.cache import cache_delete_pattern, cached
 from app.schemas.ioc import (
     IOCIngestRequest,
     IOCIngestResponse,
@@ -44,6 +44,7 @@ async def ingest_iocs(
             [item.model_dump() for item in request.iocs],
             organization_id=ctx.organization_id,
         )
+        await cache_delete_pattern("ioc_stats*")
         return IOCIngestResponse(**result)
     except Exception as e:
         logger.error(f"IOC ingestion failed: {str(e)}", exc_info=True)
@@ -107,6 +108,8 @@ async def list_iocs(
         pages = (total + limit - 1) // limit
         return IOCListPaginatedResponse(iocs=ioc_list, total=total, page=page, limit=limit, pages=pages)
 
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to list IOCs: {str(e)}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to list IOCs")
@@ -175,6 +178,7 @@ async def enrich_ioc(
                 status_code=status.HTTP_404_NOT_FOUND if "not found" in (error or "").lower() else status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=error or "Enrichment failed",
             )
+        await cache_delete_pattern("ioc_stats*")
         return IOCDetailResponse.model_validate(ioc)
     except HTTPException:
         raise
@@ -233,6 +237,7 @@ async def correlate_iocs(
                 created_at=rioc.created_at.isoformat() if hasattr(rioc.created_at, "isoformat") else str(rioc.created_at),
             ))
 
+        await cache_delete_pattern("ioc_stats*")
         return IOCCorrelateResponse(
             source_ioc=source_resp,
             related_iocs=related_responses,

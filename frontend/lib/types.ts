@@ -145,23 +145,42 @@ export interface CaseDetailResponse {
 export interface IOCStatsResponse {
   total: number;
   by_type: Record<string, number>;
+  by_severity?: Record<string, number>;
+  by_status?: Record<string, number>;
+  by_tlp?: Record<string, number>;
   total_correlations?: number;
+  active_feeds?: number;
 }
 
 export interface IOCSummary {
   id: number;
   ioc_type: string;
   ioc_value: string;
+  description?: string | null;
+  threat_actor?: string | null;
+  malware_family?: string | null;
   severity: string;
   tlp_level: string;
   status: string;
   confidence: number;
+  tags?: string[] | null;
 }
 
 export interface IOCPaginatedResponse {
   iocs: IOCSummary[];
+  total?: number;
   pages: number;
   page: number;
+}
+
+export interface IOCIngestResponse {
+  ingestion_id: string;
+  total: number;
+  ingested: number;
+  duplicates: number;
+  errors: number;
+  processing_status: string;
+  error_details?: string[] | null;
 }
 
 export interface RelationshipRef {
@@ -183,8 +202,13 @@ export interface IOCDetailResponse {
   source: string;
   threat_actor?: string;
   malware_family?: string;
+  tags?: string[];
+  kill_chain_phase?: string;
   country?: string;
   asn_name?: string;
+  enrichment_source?: string | null;
+  enrichment_error?: string | null;
+  last_enriched_at?: string | null;
   relationships: RelationshipRef[];
 }
 
