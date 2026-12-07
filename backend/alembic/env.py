@@ -18,21 +18,20 @@ logger = logging.getLogger("alembic.env")
 # Alembic Config object
 config = context.config
 
-# Override sqlalchemy.url with our settings unless already explicitly set
-if not config.get_main_option("sqlalchemy.url"):
+# Override sqlalchemy.url with our settings unless explicitly overridden by caller/tests
+configured_url = (config.get_main_option("sqlalchemy.url") or "").strip()
+if not configured_url or configured_url == "postgresql://user:pass@localhost:5432/dbname":
     db_url = (
         settings.DATABASE_URL
         .replace("+asyncpg", "+psycopg2")
         .replace("+aiosqlite", "")
     )
     config.set_main_option("sqlalchemy.url", db_url)
-else:
-    configured_url = config.get_main_option("sqlalchemy.url") or ""
-    if "+asyncpg" in configured_url or "+aiosqlite" in configured_url:
-        config.set_main_option(
-            "sqlalchemy.url",
-            configured_url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", ""),
-        )
+elif "+asyncpg" in configured_url or "+aiosqlite" in configured_url:
+    config.set_main_option(
+        "sqlalchemy.url",
+        configured_url.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", ""),
+    )
 
 # Target metadata for auto-generation
 target_metadata = Base.metadata

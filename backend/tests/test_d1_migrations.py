@@ -16,6 +16,9 @@ def test_alembic_single_head_and_postgres_offline_sql(capsys):
     """Verify linear 001->009 revision graph and clean PostgreSQL DDL emission."""
     backend_dir = Path(__file__).resolve().parent.parent
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
+    assert not (alembic_cfg.get_main_option("sqlalchemy.url") or "").strip(), (
+        "alembic.ini must leave sqlalchemy.url blank so env.py loads settings.DATABASE_URL"
+    )
     alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
     alembic_cfg.set_main_option(
         "sqlalchemy.url", "postgresql+psycopg2://user:pass@localhost/ghostforge"
