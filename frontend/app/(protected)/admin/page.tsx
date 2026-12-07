@@ -54,6 +54,7 @@ export default function AdminPage() {
     || perms.is_superuser
     || perms.organizations.some(
       (o) =>
+        o.permissions.includes('organizations:read') ||
         o.permissions.includes('organizations:view') ||
         o.permissions.includes('users:manage') ||
         o.permissions.includes('audit:view'),

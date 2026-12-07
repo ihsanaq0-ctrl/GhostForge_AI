@@ -252,6 +252,101 @@ button:focus-visible {
   background: #505070;
 }
 
+@layer utilities {
+  .dark .bg-white {
+    background-color: #161622;
+  }
+  .dark .bg-cyberdark-50,
+  .dark .bg-gray-50 {
+    background-color: #0f0f17;
+  }
+  .dark .bg-cyberdark-100,
+  .dark .bg-gray-100 {
+    background-color: #1d1e2e;
+  }
+  .dark .bg-cyberdark-200 {
+    background-color: #26273b;
+  }
+  .dark .text-cyberdark-900,
+  .dark .text-gray-900,
+  .dark .text-slate-900 {
+    color: #f3f4f8;
+  }
+  .dark .text-cyberdark-800,
+  .dark .text-gray-800,
+  .dark .text-slate-800 {
+    color: #e4e6f0;
+  }
+  .dark .text-cyberdark-700,
+  .dark .text-gray-700,
+  .dark .text-slate-700 {
+    color: #cdd1e4;
+  }
+  .dark .text-cyberdark-600,
+  .dark .text-gray-600 {
+    color: #aeb4cc;
+  }
+  .dark .text-cyberdark-500,
+  .dark .text-gray-500 {
+    color: #969db8;
+  }
+  .dark .text-cyberdark-400,
+  .dark .text-gray-400 {
+    color: #7d84a3;
+  }
+  .dark .border-cyberdark-200,
+  .dark .border-cyberdark-100,
+  .dark .border-gray-200,
+  .dark .border-gray-300 {
+    border-color: #2b2c40;
+  }
+  .dark .hover\:bg-cyberdark-50:hover,
+  .dark .hover\:bg-cyberdark-100:hover,
+  .dark .hover\:bg-gray-50:hover {
+    background-color: #202235;
+  }
+  .dark .bg-red-50 {
+    background-color: rgba(127, 29, 29, 0.28);
+  }
+  .dark .border-red-200 {
+    border-color: rgba(248, 113, 113, 0.35);
+  }
+  .dark .text-red-700,
+  .dark .text-red-800 {
+    color: #fca5a5;
+  }
+  .dark .bg-yellow-50,
+  .dark .bg-amber-50 {
+    background-color: rgba(120, 53, 15, 0.28);
+  }
+  .dark .border-yellow-200,
+  .dark .border-amber-200 {
+    border-color: rgba(251, 191, 36, 0.35);
+  }
+  .dark .text-yellow-800,
+  .dark .text-amber-800,
+  .dark .text-yellow-700,
+  .dark .text-amber-700 {
+    color: #fde68a;
+  }
+  .dark .bg-green-50 {
+    background-color: rgba(20, 83, 45, 0.28);
+  }
+  .dark .border-green-200 {
+    border-color: rgba(74, 222, 128, 0.35);
+  }
+  .dark .text-green-700,
+  .dark .text-green-800 {
+    color: #86efac;
+  }
+  .dark .bg-ghostforge-100 {
+    background-color: rgba(157, 92, 255, 0.18);
+  }
+  .dark .text-ghostforge-700 {
+    color: #d4b8ff;
+  }
+}
+
 /* Print Styles */
 @media print {
   body {

@@ -20,6 +20,7 @@ function ChatContent() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [connecting, setConnecting] = useState(true);
+  const [wsConnected, setWsConnected] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -34,11 +35,25 @@ function ChatContent() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
+  const closeSocketQuietly = (sock: WebSocket | null) => {
+    if (!sock) return;
+    sock.onopen = null;
+    sock.onmessage = null;
+    sock.onerror = null;
+    sock.onclose = null;
+    try {
+      sock.close();
+    } catch {
+      // ignore close errors during teardown
+    }
+  };
+
   const connect = useCallback(() => {
     const token = api.getToken();
     if (!token) {
       setError('Not authenticated. Please log in first.');
       setConnecting(false);
+      setWsConnected(false);
       return;
     }
 
@@ -47,7 +62,13 @@ function ChatContent() {
       reconnectTimerRef.current = null;
     }
 
+    if (wsRef.current) {
+      closeSocketQuietly(wsRef.current);
+      wsRef.current = null;
+    }
+
     setConnecting(true);
+    setWsConnected(false);
     setError(null);
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -61,11 +82,15 @@ function ChatContent() {
     wsRef.current = ws;
 
     ws.onopen = () => {
+      if (wsRef.current !== ws || unmountedRef.current) return;
       setConnecting(false);
+      setWsConnected(true);
+      setError(null);
       reconnectRef.current = 0;
     };
 
     ws.onmessage = (event) => {
+      if (wsRef.current !== ws || unmountedRef.current) return;
       try {
         const data = JSON.parse(event.data);
 
@@ -84,14 +109,19 @@ function ChatContent() {
     };
 
     ws.onerror = () => {
+      if (wsRef.current !== ws || unmountedRef.current) return;
       setError('WebSocket unavailable — messages will use REST fallback.');
       setConnecting(false);
+      setWsConnected(false);
     };
 
     ws.onclose = (event) => {
+      if (wsRef.current !== ws) return;
       wsRef.current = null;
+      if (unmountedRef.current) return;
       setConnecting(false);
-      if (!unmountedRef.current && event.code !== 4001 && reconnectRef.current < 5) {
+      setWsConnected(false);
+      if (event.code !== 4001 && event.code !== 4003 && reconnectRef.current < 5) {
         reconnectRef.current += 1;
         const delay = Math.min(1000 * 2 ** reconnectRef.current, 30000);
         reconnectTimerRef.current = setTimeout(connect, delay);
@@ -107,7 +137,8 @@ function ChatContent() {
       if (reconnectTimerRef.current) {
         clearTimeout(reconnectTimerRef.current);
       }
-      wsRef.current?.close();
+      closeSocketQuietly(wsRef.current);
+      wsRef.current = null;
     };
   }, [connect]);
 
@@ -164,8 +195,21 @@ function ChatContent() {
             Ask me to investigate, scan, deploy, or report on security operations
           </p>
         </div>
-        <span className="text-xs text-cyberdark-500">
-          {connecting ? 'Connecting…' : wsRef.current?.readyState === WebSocket.OPEN ? 'Live WS' : 'REST fallback'}
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            wsConnected
+              ? 'bg-green-100 text-green-800 dark:bg-green-950/60 dark:text-green-300'
+              : connecting
+              ? 'bg-ghostforge-100 text-ghostforge-700'
+              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              wsConnected ? 'bg-green-500' : connecting ? 'bg-ghostforge-500 animate-pulse' : 'bg-amber-500'
+            }`}
+          />
+          {connecting ? 'Connecting…' : wsConnected ? 'Live WS' : 'REST fallback'}
         </span>
       </div>
 
@@ -199,7 +243,7 @@ function ChatContent() {
                   : 'bg-gray-100 text-gray-900'
               }`}
             >
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</p>
+              <p className={`whitespace-pre-wrap text-sm leading-relaxed ${msg.role === 'user' ? 'text-white' : 'text-cyberdark-900'}`}>{msg.content}</p>
             </div>
           </div>
         ))}

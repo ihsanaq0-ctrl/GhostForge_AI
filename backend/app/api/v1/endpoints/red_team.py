@@ -64,9 +64,9 @@ def require_unsafe_features_enabled() -> None:
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail={
                 "message": (
-                    "Red-team operations are disabled. "
-                    "Enable after Phase 2 security controls "
-                    "(Rules of Engagement, approvals, durable state) are implemented."
+                    "Red-team operations are disabled by default (UNSAFE_FEATURES_ENABLED=false). "
+                    "Set UNSAFE_FEATURES_ENABLED=true in local/dev backend config and configure "
+                    "Rules of Engagement to enable."
                 ),
                 "status": "unavailable",
             },

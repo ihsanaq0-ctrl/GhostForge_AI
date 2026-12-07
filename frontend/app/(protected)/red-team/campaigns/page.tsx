@@ -136,7 +136,17 @@ export default function RedTeamCampaigns() {
             {Array.from({length: 3}).map((_, i) => <div key={i} className="h-24 animate-pulse rounded-lg bg-cyberdark-100" />)}
           </div>
         ) : error ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>
+          error.includes('UNSAFE_FEATURES_ENABLED') || error.includes('disabled') ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800 space-y-2">
+              <p className="text-base font-semibold">Red Team Operations Disabled</p>
+              <p>{error}</p>
+              <p className="text-xs opacity-90">
+                To test Red Team campaigns in local development, set <code className="rounded px-1.5 py-0.5 bg-black/10 dark:bg-white/10">UNSAFE_FEATURES_ENABLED=true</code> in <code className="rounded px-1.5 py-0.5 bg-black/10 dark:bg-white/10">backend/.env</code>, restart the backend, and ensure Rules of Engagement targets are configured.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
+          )
         ) : campaigns.length === 0 ? (
           <div className="rounded-lg bg-cyberdark-50 p-8 text-center text-cyberdark-500">No campaigns yet. Start one above!</div>
         ) : (

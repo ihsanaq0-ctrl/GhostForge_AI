@@ -55,6 +55,39 @@ async def main():
         else:
             print(f"Found Default Org (id={org.id})")
 
+        # Resolve Organization Admin role + OrgRole binding
+        from app.models.role import OrganizationRole, Role
+
+        role_result = await session.execute(
+            select(Role).where(Role.name == "Organization Admin")
+        )
+        admin_role = role_result.scalars().first()
+        if not admin_role:
+            admin_role = Role(
+                name="Organization Admin",
+                description="Organization administrator",
+                is_system=True,
+            )
+            session.add(admin_role)
+            await session.flush()
+
+        org_role_result = await session.execute(
+            select(OrganizationRole).where(
+                OrganizationRole.organization_id == org.id,
+                OrganizationRole.role_id == admin_role.id,
+                OrganizationRole.deleted_at.is_(None),
+            )
+        )
+        org_role = org_role_result.scalars().first()
+        if not org_role:
+            org_role = OrganizationRole(
+                name="Organization Admin",
+                organization_id=org.id,
+                role_id=admin_role.id,
+            )
+            session.add(org_role)
+            await session.flush()
+
         # Check membership
         from app.models.organization import OrganizationMember
 
@@ -71,10 +104,15 @@ async def main():
             await om_repo.create({
                 "user_id": user.id,
                 "organization_id": org.id,
+                "role_id": org_role.id,
             })
-            print(f"Added {user.email} to Default Org")
+            print(f"Added {user.email} to Default Org with Organization Admin role")
+        elif membership.role_id is None:
+            membership.role_id = org_role.id
+            await session.commit()
+            print(f"Assigned Organization Admin role to {user.email} in Default Org")
         else:
-            print(f"{user.email} is already a member of Default Org")
+            print(f"{user.email} is already a member of Default Org (role_id={membership.role_id})")
 
         # Also add a rules of engagement entry for development
         from app.models.rules_of_engagement import RuleOfEngagement
