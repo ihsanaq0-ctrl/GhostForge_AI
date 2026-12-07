@@ -10,6 +10,19 @@ import { api } from '@/lib/api';
 import { SEVERITY_COLORS, STATUS_COLORS } from '@/lib/constants';
 import type { CasePaginatedResponse, CaseDetailResponse, CaseStatsResponse } from '@/lib/types';
 
+const CASE_ALLOWED_TRANSITIONS: Record<string, string[]> = {
+  new: ['investigating', 'contained'],
+  investigating: ['contained', 'resolved'],
+  contained: ['resolved', 'investigating'],
+  resolved: [],
+};
+
+const CASE_TRANSITION_LABELS: Record<string, string> = {
+  investigating: 'Investigate',
+  contained: 'Mark Contained',
+  resolved: 'Resolve',
+};
+
 function CasesPageInner() {
   const searchParams = useSearchParams();
   const initialIdParam = searchParams.get('id');
@@ -52,6 +65,7 @@ function CasesPageInner() {
     try {
       const detail = await api.get<CaseDetailResponse>(`/api/v1/cases/${id}`);
       setSelected(detail);
+      setError('');
       setNoteError('');
       setNoteNotice('');
       setNoteContent('');
@@ -280,12 +294,16 @@ function CasesPageInner() {
               <div>
                 <h4 className="text-sm font-semibold text-cyberdark-700 mb-2">Update Status</h4>
                 <div className="flex flex-wrap gap-2">
-                  {['investigating', 'contained', 'resolved'].map(s => (
-                    <Button key={s} size="sm" variant="outline" onClick={() => updateStatus(selected.id, s)}
-                      disabled={selected.status === s}>
-                      {s}
+                  {(CASE_ALLOWED_TRANSITIONS[selected.status] || []).map(s => (
+                    <Button key={s} size="sm" variant={s === 'resolved' ? 'primary' : 'outline'} onClick={() => updateStatus(selected.id, s)}>
+                      {CASE_TRANSITION_LABELS[s] || s}
                     </Button>
                   ))}
+                  {(CASE_ALLOWED_TRANSITIONS[selected.status] || []).length === 0 && (
+                    <span className="text-xs text-cyberdark-400">
+                      Case is in terminal &ldquo;{selected.status}&rdquo; state.
+                    </span>
+                  )}
                 </div>
               </div>
 

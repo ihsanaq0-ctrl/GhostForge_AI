@@ -121,14 +121,6 @@ class CaseService:
             Case with all relationships or None
         """
         case = await self.case_repo.get_with_details(case_id, organization_id)
-
-        # Enrich with alert counts
-        if case:
-            for case_alert in case.alerts:
-                if case_alert.alert:
-                    # Trigger lazy load within this context
-                    _ = case_alert.alert_id
-
         return case
 
     async def get_cases(
@@ -227,6 +219,7 @@ class CaseService:
                 description=f"Status changed from {current_status.value} to {new_status_enum.value}",
                 entry_type="system",
             )
+            updated_case = await self.case_repo.get_with_details(case_id, organization_id)
 
         return updated_case, None
 

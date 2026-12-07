@@ -223,6 +223,18 @@ class TestCaseEndpoints:
         assert data["case_id"] == case.id
         assert data["alert_id"] == alert_id
 
+        # Regression: fetching case detail with linked alerts must not trigger
+        # async lazy-load MissingGreenlet errors.
+        detail_response = await client.get(
+            f"/api/v1/cases/{case.id}",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert detail_response.status_code == 200
+        detail_data = detail_response.json()
+        assert detail_data["id"] == case.id
+        assert len(detail_data["alerts"]) == 1
+        assert detail_data["alerts"][0]["alert_id"] == alert_id
+
     async def test_add_note_to_case(
         self,
         client: AsyncClient,
