@@ -307,6 +307,45 @@ class TestAlertEndpoints:
         assert "by_status" in data
         assert data["total"] > 0
 
+    async def test_add_alert_note_success(
+        self,
+        client: AsyncClient,
+        access_token: str,
+        test_alerts,
+    ):
+        """Test adding an investigation note to an alert."""
+        alert_id = test_alerts[0].id
+
+        response = await client.post(
+            f"/api/v1/alerts/{alert_id}/notes",
+            json={
+                "content": "Verified encoded command decoded to reconnaissance script.",
+                "note_type": "investigation",
+            },
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+        assert response.status_code == 201
+        data = response.json()
+        assert data["id"] == alert_id
+        assert len(data["notes"]) == 1
+        assert data["notes"][0]["content"] == "Verified encoded command decoded to reconnaissance script."
+        assert data["notes"][0]["note_type"] == "investigation"
+
+    async def test_add_alert_note_not_found(
+        self,
+        client: AsyncClient,
+        access_token: str,
+    ):
+        """Adding a note to an unknown alert returns 404."""
+        response = await client.post(
+            "/api/v1/alerts/999999/notes",
+            json={"content": "Orphan note", "note_type": "investigation"},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+        assert response.status_code == 404
+
 
 @pytest.mark.asyncio
 class TestAlertService:

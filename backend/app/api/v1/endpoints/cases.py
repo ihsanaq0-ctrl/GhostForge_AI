@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import cached
+from app.core.cache import cache_delete_pattern, cached
 from app.schemas.case import (
     CaseCreateRequest,
     CaseStatusUpdateRequest,
@@ -66,6 +66,7 @@ async def create_case(
             )
 
         case = await case_service.get_case(case.id, ctx.organization_id)
+        await cache_delete_pattern("case_stats*")
         return CaseDetailResponse.model_validate(case)
 
     except HTTPException:
@@ -197,6 +198,7 @@ async def update_case_status(
                 detail=error,
             )
 
+        await cache_delete_pattern("case_stats*")
         return CaseDetailResponse.model_validate(case)
 
     except HTTPException:
@@ -243,6 +245,7 @@ async def link_alert_to_case(
                 detail=error,
             )
 
+        await cache_delete_pattern("case_stats*")
         return CaseAlertResponse.model_validate(link)
 
     except HTTPException:

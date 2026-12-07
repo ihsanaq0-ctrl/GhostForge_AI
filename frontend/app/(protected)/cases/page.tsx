@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { Suspense, useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import Card, { CardContent } from '@/components/Card';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
@@ -8,7 +10,9 @@ import { api } from '@/lib/api';
 import { SEVERITY_COLORS, STATUS_COLORS } from '@/lib/constants';
 import type { CasePaginatedResponse, CaseDetailResponse, CaseStatsResponse } from '@/lib/types';
 
-export default function CasesPage() {
+function CasesPageInner() {
+  const searchParams = useSearchParams();
+  const initialIdParam = searchParams.get('id');
   const [data, setData] = useState<CasePaginatedResponse | null>(null);
   const [stats, setStats] = useState<CaseStatsResponse | null>(null);
   const [selected, setSelected] = useState<CaseDetailResponse | null>(null);
@@ -19,6 +23,11 @@ export default function CasesPage() {
   const [createForm, setCreateForm] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newSeverity, setNewSeverity] = useState('medium');
+  const [noteContent, setNoteContent] = useState('');
+  const [noteType, setNoteType] = useState<'investigation' | 'technical' | 'action'>('investigation');
+  const [noteBusy, setNoteBusy] = useState(false);
+  const [noteError, setNoteError] = useState('');
+  const [noteNotice, setNoteNotice] = useState('');
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -39,12 +48,44 @@ export default function CasesPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  const loadDetail = async (id: number) => {
+  const loadDetail = useCallback(async (id: number) => {
     try {
       const detail = await api.get<CaseDetailResponse>(`/api/v1/cases/${id}`);
       setSelected(detail);
+      setNoteError('');
+      setNoteNotice('');
+      setNoteContent('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : `Failed to load case #${id}`);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (initialIdParam) {
+      const parsedId = Number(initialIdParam);
+      if (Number.isInteger(parsedId) && parsedId > 0) {
+        void loadDetail(parsedId);
+      }
+    }
+  }, [initialIdParam, loadDetail]);
+
+  const addCaseNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !noteContent.trim()) return;
+    setNoteBusy(true);
+    setNoteError('');
+    setNoteNotice('');
+    try {
+      await api.post(`/api/v1/cases/${selected.id}/notes`, {
+        content: noteContent.trim(),
+        note_type: noteType,
+      });
+      await loadDetail(selected.id);
+      setNoteNotice('Investigation note saved.');
+    } catch (err: unknown) {
+      setNoteError(err instanceof Error ? err.message : 'Failed to add note');
+    } finally {
+      setNoteBusy(false);
     }
   };
 
@@ -224,6 +265,17 @@ export default function CasesPage() {
               </div>
               <p className="text-sm text-cyberdark-500">{selected.description || 'No description'}</p>
 
+              {selected.mitre_techniques && selected.mitre_techniques.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-semibold text-cyberdark-700 mb-2">MITRE ATT&amp;CK</h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selected.mitre_techniques.map((tech) => (
+                      <Badge key={tech} variant="info" size="sm">{tech}</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Status transitions */}
               <div>
                 <h4 className="text-sm font-semibold text-cyberdark-700 mb-2">Update Status</h4>
@@ -240,11 +292,103 @@ export default function CasesPage() {
               {selected.alerts.length > 0 && (
                 <div>
                   <h4 className="text-sm font-semibold text-cyberdark-700 mb-2">Linked Alerts ({selected.alerts.length})</h4>
-                  <div className="space-y-1 text-sm text-cyberdark-600">
-                    {selected.alerts.map(a => <div key={a.id}>Alert #{a.alert_id}</div>)}
+                  <div className="space-y-1.5 text-sm">
+                    {selected.alerts.map(a => (
+                      <div key={a.id} className="flex items-center justify-between rounded-lg border border-cyberdark-200 px-3 py-1.5 bg-cyberdark-50">
+                        <span className="text-cyberdark-700 font-medium">Alert #{a.alert_id}</span>
+                        <Link
+                          href={`/alerts?id=${a.alert_id}`}
+                          className="text-xs font-medium text-ghostforge-600 hover:text-ghostforge-700 underline"
+                        >
+                          View Alert &rarr;
+                        </Link>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
+
+              {/* Investigation Notes */}
+              <div className="border-t border-cyberdark-200 dark:border-dark-muted pt-4 space-y-3">
+                <h4 className="text-sm font-semibold text-cyberdark-700">
+                  Investigation Notes ({selected.notes?.length || 0})
+                </h4>
+
+                {noteError && (
+                  <div className="rounded-lg bg-cybered-50 p-3 text-xs text-cybered-700 border border-cybered-200">
+                    {noteError}
+                  </div>
+                )}
+
+                {noteNotice && (
+                  <div className="rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                    {noteNotice}
+                  </div>
+                )}
+
+                <form onSubmit={addCaseNote} className="space-y-2">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="case-note-type" className="text-xs text-cyberdark-500">
+                      Type:
+                    </label>
+                    <select
+                      id="case-note-type"
+                      value={noteType}
+                      onChange={(e) =>
+                        setNoteType(e.target.value as 'investigation' | 'technical' | 'action')
+                      }
+                      className="rounded-lg border border-cyberdark-200 px-2.5 py-1 text-xs"
+                    >
+                      <option value="investigation">Investigation</option>
+                      <option value="technical">Technical</option>
+                      <option value="action">Action</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={3}
+                    maxLength={5000}
+                    value={noteContent}
+                    onChange={(e) => setNoteContent(e.target.value)}
+                    placeholder="Document investigation findings, containment steps, or IOC evidence..."
+                    className="w-full rounded-lg border border-cyberdark-200 px-3 py-2 text-sm"
+                  />
+                  <div className="flex justify-end">
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="outline"
+                      isLoading={noteBusy}
+                      disabled={!noteContent.trim()}
+                    >
+                      Add Note
+                    </Button>
+                  </div>
+                </form>
+
+                {selected.notes && selected.notes.length > 0 ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                    {[...selected.notes]
+                      .sort(
+                        (a, b) =>
+                          new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+                      )
+                      .map((note) => (
+                        <div
+                          key={note.id}
+                          className="rounded-lg border border-cyberdark-200 bg-cyberdark-50 p-3 text-sm space-y-1"
+                        >
+                          <div className="flex items-center justify-between text-xs text-cyberdark-400">
+                            <Badge variant="default" size="sm">{note.note_type}</Badge>
+                            <span>{new Date(note.created_at).toLocaleString()}</span>
+                          </div>
+                          <p className="text-cyberdark-700 whitespace-pre-wrap">{note.content}</p>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-cyberdark-400">No investigation notes yet.</p>
+                )}
+              </div>
 
               {selected.timeline.length > 0 && (
                 <div>
@@ -264,5 +408,19 @@ export default function CasesPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function CasesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="container py-8 flex justify-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-ghostforge-200 border-t-ghostforge-600" />
+        </div>
+      }
+    >
+      <CasesPageInner />
+    </Suspense>
   );
 }

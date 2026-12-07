@@ -4,11 +4,10 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query
-from app.dependencies.auth import AuthContext
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import cached
+from app.core.cache import cache_delete_pattern, cached
 from app.schemas.alert import (
     AlertIngestRequestList,
     AlertIngestResponse,
@@ -62,6 +61,7 @@ async def ingest_alerts(
 
         # Ingest alerts
         result = await alert_service.ingest_alerts(alerts_data, organization_id)
+        await cache_delete_pattern("alert_stats*")
 
         logger.info(
             f"Alerts ingested by user {user_id}",
@@ -258,6 +258,8 @@ async def update_alert_status(
                 detail="Alert not found",
             )
 
+        await cache_delete_pattern("alert_stats*")
+
         logger.info(
             f"Alert {alert_id} status updated to {request.status}",
             extra={
@@ -281,6 +283,61 @@ async def update_alert_status(
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to update alert",
+        )
+
+
+@router.post(
+    "/{alert_id:int}/notes",
+    response_model=AlertDetailResponse,
+    status_code=http_status.HTTP_201_CREATED,
+)
+async def add_alert_note(
+    alert_id: int,
+    request: AlertNoteAddRequest,
+    ctx: AuthContext = Depends(get_auth_context),
+    db: AsyncSession = Depends(get_db),
+) -> AlertDetailResponse:
+    """
+    Add an investigation, technical, or action note to an alert.
+
+    Permissions:
+        - alerts:update
+    """
+    user_id = ctx.user_id
+    organization_id = ctx.organization_id
+
+    try:
+        alert_service = AlertService(db)
+        alert = await alert_service.add_note(
+            alert_id=alert_id,
+            author_id=user_id,
+            content=request.content,
+            organization_id=organization_id,
+            note_type=request.note_type,
+        )
+
+        if not alert:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail="Alert not found",
+            )
+
+        await cache_delete_pattern("alert_stats*")
+
+        logger.info(
+            f"Note added to alert {alert_id}",
+            extra={"user_id": user_id, "alert_id": alert_id, "note_type": request.note_type},
+        )
+
+        return AlertDetailResponse.model_validate(alert)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to add note to alert {alert_id}: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to add note to alert",
         )
 
 
@@ -327,6 +384,8 @@ async def mark_false_positive(
                 status_code=http_status.HTTP_404_NOT_FOUND,
                 detail="Alert not found",
             )
+
+        await cache_delete_pattern("alert_stats*")
 
         logger.info(
             f"Alert {alert_id} marked as false positive",

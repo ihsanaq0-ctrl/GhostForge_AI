@@ -32,14 +32,19 @@ class CaseRepository(BaseRepository):
         Returns:
             Case with joined relationships
         """
-        stmt = select(self.model).where(
-            self.model.id == case_id,
-            self.model.organization_id == organization_id,
-        ).options(
-            joinedload(self.model.alerts),
-            joinedload(self.model.notes),
-            joinedload(self.model.timeline),
-            joinedload(self.model.evidence),
+        stmt = (
+            select(self.model)
+            .where(
+                self.model.id == case_id,
+                self.model.organization_id == organization_id,
+            )
+            .options(
+                joinedload(self.model.alerts),
+                joinedload(self.model.notes),
+                joinedload(self.model.timeline),
+                joinedload(self.model.evidence),
+            )
+            .execution_options(populate_existing=True)
         )
 
         result = await self.session.execute(stmt)

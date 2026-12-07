@@ -1,13 +1,34 @@
 'use client';
 
 import React, { Suspense, useEffect, useState, useCallback } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import Card, { CardContent } from '@/components/Card';
 import Badge from '@/components/Badge';
 import Button from '@/components/Button';
 import { api } from '@/lib/api';
 import { SEVERITY_COLORS, STATUS_COLORS } from '@/lib/constants';
-import type { AlertPaginatedResponse, AlertDetailResponse, AlertStatsResponse } from '@/lib/types';
+import type {
+  AlertPaginatedResponse,
+  AlertDetailResponse,
+  AlertStatsResponse,
+  CaseDetailResponse,
+} from '@/lib/types';
+
+const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+  new: ['investigating', 'escalated', 'dismissed'],
+  investigating: ['escalated', 'resolved', 'dismissed'],
+  dismissed: ['investigating'],
+  escalated: ['investigating', 'resolved'],
+  resolved: [],
+};
+
+const TRANSITION_LABELS: Record<string, string> = {
+  investigating: 'Investigate',
+  escalated: 'Escalate',
+  resolved: 'Resolve',
+  dismissed: 'Dismiss',
+};
 
 function AlertsPageInner() {
   const searchParams = useSearchParams();
@@ -19,6 +40,14 @@ function AlertsPageInner() {
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [actionNotice, setActionNotice] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [noteType, setNoteType] = useState<'investigation' | 'technical' | 'action'>('investigation');
+  const [showFpForm, setShowFpForm] = useState(false);
+  const [fpReason, setFpReason] = useState('');
+  const [fpFeedback, setFpFeedback] = useState('');
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -43,10 +72,140 @@ function AlertsPageInner() {
     try {
       const detail = await api.get<AlertDetailResponse>(`/api/v1/alerts/${id}`);
       setSelected(detail);
+      setActionError('');
+      setActionNotice('');
+      setNoteContent('');
+      setShowFpForm(false);
+      setFpReason('');
+      setFpFeedback('');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : `Failed to load alert #${id}`);
     }
   }, []);
+
+  const handleStatusChange = async (newStatus: string) => {
+    if (!selected) return;
+    setActionBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const updated = await api.patch<AlertDetailResponse>(
+        `/api/v1/alerts/${selected.id}`,
+        { status: newStatus },
+      );
+      setSelected(updated);
+      setActionNotice(`Status updated to "${newStatus}".`);
+      await fetchData();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update status');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleAddNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !noteContent.trim()) return;
+    setActionBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const updated = await api.post<AlertDetailResponse>(
+        `/api/v1/alerts/${selected.id}/notes`,
+        { content: noteContent.trim(), note_type: noteType },
+      );
+      setSelected(updated);
+      setNoteContent('');
+      setActionNotice('Investigation note saved.');
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to add note');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleMarkFalsePositive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !fpReason.trim()) return;
+    setActionBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const updated = await api.post<AlertDetailResponse>(
+        `/api/v1/alerts/${selected.id}/false-positive`,
+        {
+          reason: fpReason.trim(),
+          feedback: fpFeedback.trim() || undefined,
+        },
+      );
+      setSelected(updated);
+      setShowFpForm(false);
+      setFpReason('');
+      setFpFeedback('');
+      setActionNotice('Alert marked as false positive and dismissed.');
+      await fetchData();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to mark false positive');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleEscalateToCase = async () => {
+    if (!selected) return;
+    setActionBusy(true);
+    setActionError('');
+    setActionNotice('');
+    try {
+      const caseSeverity = ['low', 'medium', 'high', 'critical'].includes(selected.severity)
+        ? selected.severity
+        : 'medium';
+      const tactics = Array.from(
+        new Set(
+          (selected.mitre_mappings || [])
+            .map(m => m.tactic)
+            .filter((t): t is string => Boolean(t)),
+        ),
+      );
+      const techniques = Array.from(
+        new Set(
+          (selected.mitre_mappings || [])
+            .map(m => m.technique_id)
+            .filter(Boolean),
+        ),
+      );
+
+      const createdCase = await api.post<CaseDetailResponse>('/api/v1/cases', {
+        title: selected.title,
+        description:
+          selected.description || `Escalated from Alert #${selected.id} (${selected.source})`,
+        severity: caseSeverity,
+        mitre_tactics: tactics.length > 0 ? tactics : undefined,
+        mitre_techniques: techniques.length > 0 ? techniques : undefined,
+      });
+
+      await api.post(`/api/v1/cases/${createdCase.id}/alerts`, {
+        alert_id: selected.id,
+        link_reason: 'Escalated from alert triage',
+      });
+
+      if (selected.status === 'dismissed') {
+        await api.patch(`/api/v1/alerts/${selected.id}`, { status: 'investigating' });
+        await api.patch(`/api/v1/alerts/${selected.id}`, { status: 'escalated' });
+      } else if (selected.status !== 'escalated' && selected.status !== 'resolved') {
+        await api.patch(`/api/v1/alerts/${selected.id}`, { status: 'escalated' });
+      }
+
+      const refreshed = await api.get<AlertDetailResponse>(`/api/v1/alerts/${selected.id}`);
+      setSelected(refreshed);
+      setActionNotice(`Escalated to Case #${createdCase.id}.`);
+      await fetchData();
+    } catch (err: unknown) {
+      setActionError(err instanceof Error ? err.message : 'Failed to escalate alert to case');
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (initialIdParam) {
@@ -225,6 +384,209 @@ function AlertsPageInner() {
                       </div>
                     </div>
                   )}
+
+                  {actionError && (
+                    <div className="rounded-lg bg-cybered-50 p-3 text-xs text-cybered-700 border border-cybered-200">
+                      {actionError}
+                    </div>
+                  )}
+
+                  {actionNotice && (
+                    <div className="rounded-lg bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                      {actionNotice}
+                    </div>
+                  )}
+
+                  {/* Triage & Case Escalation */}
+                  <div className="border-t border-cyberdark-200 dark:border-dark-muted pt-4 space-y-3">
+                    <h4 className="text-sm font-semibold text-cyberdark-700">Triage &amp; Response</h4>
+
+                    <div className="flex flex-wrap gap-2">
+                      {(ALLOWED_TRANSITIONS[selected.status] || []).map((nextStatus) => (
+                        <Button
+                          key={nextStatus}
+                          size="sm"
+                          variant={nextStatus === 'escalated' ? 'primary' : 'outline'}
+                          disabled={actionBusy}
+                          onClick={() => handleStatusChange(nextStatus)}
+                        >
+                          {TRANSITION_LABELS[nextStatus] || nextStatus}
+                        </Button>
+                      ))}
+                      {(ALLOWED_TRANSITIONS[selected.status] || []).length === 0 && (
+                        <span className="text-xs text-cyberdark-400">
+                          Alert is in terminal &ldquo;{selected.status}&rdquo; state.
+                        </span>
+                      )}
+                    </div>
+
+                    {selected.case_id ? (
+                      <div className="flex items-center justify-between rounded-lg bg-ghostforge-50 dark:bg-ghostforge-950/30 border border-ghostforge-200 dark:border-ghostforge-800 px-3 py-2 text-xs">
+                        <span className="font-medium text-cyberdark-700">
+                          Linked to Case #{selected.case_id}
+                        </span>
+                        <Link
+                          href={`/cases?id=${selected.case_id}`}
+                          className="font-semibold text-ghostforge-600 hover:text-ghostforge-700 underline"
+                        >
+                          View Case #{selected.case_id} &rarr;
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={actionBusy}
+                          onClick={handleEscalateToCase}
+                        >
+                          Escalate to Case
+                        </Button>
+                        {!selected.is_false_positive && selected.status !== 'resolved' && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={actionBusy}
+                            onClick={() => setShowFpForm((v) => !v)}
+                          >
+                            {showFpForm ? 'Cancel False Positive' : 'Mark False Positive'}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
+                    {selected.is_false_positive && (
+                      <div className="rounded-lg bg-cyberdark-50 border border-cyberdark-200 p-3 text-xs space-y-1">
+                        <div className="font-semibold text-cyberdark-700">Marked as False Positive</div>
+                        {selected.fp_reason && (
+                          <p className="text-cyberdark-500">Reason: {selected.fp_reason}</p>
+                        )}
+                        {selected.fp_feedback && (
+                          <p className="text-cyberdark-400">Feedback: {selected.fp_feedback}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {showFpForm && !selected.is_false_positive && (
+                      <form
+                        onSubmit={handleMarkFalsePositive}
+                        className="rounded-lg border border-cyberdark-200 p-3 space-y-2 bg-cyberdark-50"
+                      >
+                        <div>
+                          <label htmlFor="alert-fp-reason" className="block text-xs font-medium text-cyberdark-600 mb-1">
+                            False Positive Reason *
+                          </label>
+                          <input
+                            id="alert-fp-reason"
+                            required
+                            maxLength={255}
+                            value={fpReason}
+                            onChange={(e) => setFpReason(e.target.value)}
+                            placeholder="e.g., Authorized admin maintenance script"
+                            className="w-full rounded-lg border border-cyberdark-200 px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="alert-fp-feedback" className="block text-xs font-medium text-cyberdark-600 mb-1">
+                            Training Feedback (optional)
+                          </label>
+                          <input
+                            id="alert-fp-feedback"
+                            maxLength={1000}
+                            value={fpFeedback}
+                            onChange={(e) => setFpFeedback(e.target.value)}
+                            placeholder="Context for tuning detection rules"
+                            className="w-full rounded-lg border border-cyberdark-200 px-3 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            type="submit"
+                            size="sm"
+                            variant="danger"
+                            isLoading={actionBusy}
+                            disabled={!fpReason.trim()}
+                          >
+                            Confirm False Positive
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* Investigation Notes */}
+                  <div className="border-t border-cyberdark-200 dark:border-dark-muted pt-4 space-y-3">
+                    <h4 className="text-sm font-semibold text-cyberdark-700">
+                      Investigation Notes ({selected.notes?.length || 0})
+                    </h4>
+
+                    <form onSubmit={handleAddNote} className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <label htmlFor="alert-note-type" className="text-xs text-cyberdark-500">
+                          Type:
+                        </label>
+                        <select
+                          id="alert-note-type"
+                          value={noteType}
+                          onChange={(e) =>
+                            setNoteType(e.target.value as 'investigation' | 'technical' | 'action')
+                          }
+                          className="rounded-lg border border-cyberdark-200 px-2.5 py-1 text-xs"
+                        >
+                          <option value="investigation">Investigation</option>
+                          <option value="technical">Technical</option>
+                          <option value="action">Action</option>
+                        </select>
+                      </div>
+                      <textarea
+                        rows={3}
+                        maxLength={2000}
+                        value={noteContent}
+                        onChange={(e) => setNoteContent(e.target.value)}
+                        placeholder="Add investigation findings, host context, or next steps..."
+                        className="w-full rounded-lg border border-cyberdark-200 px-3 py-2 text-sm"
+                      />
+                      <div className="flex justify-end">
+                        <Button
+                          type="submit"
+                          size="sm"
+                          variant="outline"
+                          isLoading={actionBusy}
+                          disabled={!noteContent.trim()}
+                        >
+                          Add Note
+                        </Button>
+                      </div>
+                    </form>
+
+                    {selected.notes && selected.notes.length > 0 ? (
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {[...selected.notes]
+                          .sort(
+                            (a, b) =>
+                              new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+                          )
+                          .map((note) => (
+                            <div
+                              key={note.id}
+                              className="rounded-lg border border-cyberdark-200 bg-cyberdark-50 p-3 text-sm space-y-1"
+                            >
+                              <div className="flex items-center justify-between text-xs text-cyberdark-400">
+                                <Badge variant="default" size="sm">
+                                  {note.note_type}
+                                </Badge>
+                                <span>{new Date(note.created_at).toLocaleString()}</span>
+                              </div>
+                              <p className="text-cyberdark-700 whitespace-pre-wrap">{note.content}</p>
+                            </div>
+                          ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-cyberdark-400">
+                        No investigation notes yet.
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

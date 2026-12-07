@@ -51,12 +51,17 @@ class AlertRepository(BaseRepository):
         Returns:
             Alert with joined relationships
         """
-        stmt = select(self.model).where(
-            self.model.id == alert_id,
-            self.model.organization_id == organization_id,
-        ).options(
-            joinedload(self.model.notes),
-            joinedload(self.model.mitre_mappings),
+        stmt = (
+            select(self.model)
+            .where(
+                self.model.id == alert_id,
+                self.model.organization_id == organization_id,
+            )
+            .options(
+                joinedload(self.model.notes),
+                joinedload(self.model.mitre_mappings),
+            )
+            .execution_options(populate_existing=True)
         )
 
         result = await self.session.execute(stmt)
